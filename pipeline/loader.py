@@ -1,0 +1,122 @@
+"""
+loader.py
+Отговаря за всички операции с БД — създаване на таблици, четене и запис.
+
+Ред на pipeline-а:
+    scraper  →  cleaner  →  validator  →  loader  →  БД
+
+Получава само вече почистени и валидирани данни.
+Никога не почиства, не валидира и не трансформира данни сам.
+"""
+
+import sqlite3
+import logging
+from datetime import datetime, timezone
+
+
+log = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Запис на продукт
+# ---------------------------------------------------------------------------
+
+def get_or_create_product(
+    cursor: sqlite3.Cursor,
+    name: str,
+    category: str | None,
+    product_url: str,
+    source_site: str,
+) -> int:
+    """
+    Връща id на продукта ако вече съществува, иначе го създава.
+
+    Очаква почистени и валидирани стойности.
+    """
+    cursor.execute(
+        "SELECT id FROM products WHERE product_url = ? AND source_site = ?",
+        (product_url, source_site),
+    )
+    row = cursor.fetchone()
+    if row:
+        return row[0]
+
+    cursor.execute(
+        "INSERT INTO products (name, category, product_url, source_site) VALUES (?, ?, ?, ?)",
+        (name, category, product_url, source_site),
+    )
+    log.debug("Нов продукт: '%s' (%s)", name, source_site)
+    return cursor.lastrowid
+
+
+# ---------------------------------------------------------------------------
+# Запис на ценова история
+# ---------------------------------------------------------------------------
+
+def insert_price_history(
+    cursor: sqlite3.Cursor,
+    product_id: int,
+    price_regular: float | None,
+    price_discount: float | None,
+    currency: str = "EUR",
+) -> None:
+    """
+    Добавя запис в price_history.
+
+    scraped_at се генерира тук — в UTC — за да е консистентно
+    независимо от часовата зона на машината.
+    """
+    scraped_at = datetime.now(timezone.utc).isoformat()
+
+    cursor.execute(
+        """
+        INSERT INTO price_history
+            (product_id, price_regular, price_discount, currency, scraped_at)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (product_id, price_regular, price_discount, currency, scraped_at),
+    )
+    log.debug(
+        "Цена записана: product_id=%d, regular=%s, discount=%s, currency=%s",
+        product_id, price_regular, price_discount, currency,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Главна функция за запис — използва се от скрейпърите
+# ---------------------------------------------------------------------------
+
+def save_product_with_price(
+    cursor: sqlite3.Cursor,
+    product_data: dict,
+    price_data: dict,
+) -> int:
+    """
+    Записва продукт и цена в БД в една операция.
+
+    Очаква вече почистени и валидирани dicts:
+      product_data: {"name", "category", "product_url", "source_site"}
+      price_data:   {"price_regular", "price_discount", "currency"}
+
+    Връща product_id.
+
+    Пример за употреба в скрейпър:
+        product_id = save_product_with_price(cursor, product_data, price_data)
+    """
+    product_id = get_or_create_product(
+        cursor,
+        name        = product_data["name"],
+        category    = product_data.get("category"),
+        product_url = product_data["product_url"],
+        source_site = product_data["source_site"],
+    )
+
+    insert_price_history(
+        cursor,
+        product_id     = product_id,
+        price_regular  = price_data.get("price_regular"),
+        price_discount = price_data.get("price_discount"),
+        currency       = price_data.get("currency") or "EUR",
+    )
+
+    return product_id

@@ -1,0 +1,409 @@
+from playwright.sync_api import sync_playwright
+import re
+import logging
+from datetime import datetime
+from urllib.parse import urljoin
+from pathlib import Path
+
+from pipeline.cleaner import clean_product, clean_price
+from pipeline.validator import validate_product, validate_price_history
+from pipeline.loader import save_product_with_price
+from database.database import get_connection, create_tables
+
+# ---------------------------------------------------------------------------
+# Конфигурация
+# ---------------------------------------------------------------------------
+
+BASE_URL = "https://tmarketonline.bg"
+SOURCE_SITE = "tmarket"
+
+# Директория за HTML snapshot-и при непознати структури
+SNAPSHOT_DIR = Path("html_snapshots")
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[
+        logging.FileHandler("scraper.log", encoding="utf-8"),
+        logging.StreamHandler(),
+    ],
+)
+log = logging.getLogger(__name__)
+
+CATEGORIES = {
+    "Плодове, зеленчуци и ядки": "plodove-zelenchuci-i-yadki",
+    "Хляб и хлебни изделия": "hlebni-i-testeni-izdeliya",
+    "Млечни продукти и яйца": "mlechni-produkti-i-yayca",
+    "Основни и Пакетирани храни": "paketirani-hrani",
+    "Месо и риба": "meso",
+    "Кафе, чай и захарни изделия": "kafe-chay-i-zaharni-izdeliya",
+    "Колбаси и шунки": "kolbasi-i-shunki",
+    "Напитки": "napitki",
+}
+
+# ---------------------------------------------------------------------------
+# Конфигурация на селекторите — единственото място, което се редактира
+# при промяна на HTML структурата на сайта.
+#
+# Всяко поле е списък от селектори. Пробват се по ред — използва се
+# първият, който върне резултат.
+# ---------------------------------------------------------------------------
+
+SELECTORS = {
+    # Контейнер за един продукт
+    "product_card": [
+        "div._product",
+        "div.product-card",
+        "article.product",
+        "[data-product]",
+    ],
+
+    # Линк с името на продукта
+    "product_name_link": [
+        "h3._product-name-tag a",
+        "h2._product-name-tag a",
+        ".product-name a",
+        ".product-title a",
+        "a[href*='/product/']",
+    ],
+
+    # Стара (зачеркната) цена при намаление
+    "old_price": [
+        "del._product-price-old span.bgn2eur-primary-currency",
+        "del._product-price-old",
+        "del.price-old span",
+        "del.old-price",
+        ".price-was",
+        "[data-price-old]",
+    ],
+
+    # Намалена цена
+    "discount_price": [
+        "span._product-price-compare span.bgn2eur-primary-currency",
+        "span._product-price-compare",
+        ".price-discount span",
+        ".price-new",
+        "[data-price-discount]",
+    ],
+
+    # Обикновена (пълна) цена без намаление
+    "regular_price": [
+        "span.bgn2eur-primary-currency",
+        ".product-price span",
+        ".price",
+        "[data-price]",
+    ],
+
+    # Бутон "приемам бисквитките"
+    "cookie_accept": [
+        "button.js-cookies-accept",
+        "button#accept-cookies",
+        "button[data-accept-cookies]",
+        ".cookie-accept",
+    ],
+
+    # Loader контейнер (изчаква се да изчезне)
+    "loader": [
+        "div.js-loading-products.loader-container",
+        "div.loading-overlay",
+        ".loader",
+    ],
+
+    # Бутон "следваща страница"
+    # ВАЖНО: Само селектори с :not(.disabled) — широки selector-и без тази guard
+    # матчват елементи дори на последна страница и причиняват безкраен цикъл!
+    "next_page": [
+        "li.next:not(.disabled) a",
+        "li.page-item.next:not(.disabled) a",
+    ],
+}
+
+# Regex за числа от вида: 1,99 / 1.99 / 12.50 лв / 2,49€
+PRICE_PATTERN = re.compile(r"(\d+[.,]\d{2})")
+
+
+# ---------------------------------------------------------------------------
+# Помощни функции
+# ---------------------------------------------------------------------------
+
+def query_first(element, selector_list):
+    """Пробва селекторите по ред и връща първия намерен елемент или None."""
+    for selector in selector_list:
+        try:
+            el = element.query_selector(selector)
+            if el:
+                return el
+        except Exception:
+            continue
+    return None
+
+
+def parse_price(price_text: str | None) -> float | None:
+    """
+    Извлича цена от текст. Поддържа:
+      - "1,99" / "1.99"
+      - "1,99 лв" / "1.99€"
+      - всякакви допълнителни символи около числото
+    Regex като последна мрежа — устойчив на промени в суфикси/префикси.
+    """
+    if not price_text:
+        return None
+
+    # Първо — стандартно почистване
+    cleaned = price_text.replace("€", "").replace("лв", "").replace(",", ".").strip()
+    try:
+        return float(cleaned)
+    except ValueError:
+        pass
+
+    # Fallback — regex върху оригиналния текст
+    match = PRICE_PATTERN.search(price_text)
+    if match:
+        value = match.group(1).replace(",", ".")
+        try:
+            return float(value)
+        except ValueError:
+            pass
+
+    log.warning("Не може да се парсне цена от: %r", price_text)
+    return None
+
+
+def save_html_snapshot(html: str, label: str) -> None:
+    """Записва HTML snapshot за по-лесна диагностика при структурни промени."""
+    SNAPSHOT_DIR.mkdir(exist_ok=True)
+    timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    path = SNAPSHOT_DIR / f"{label}_{timestamp}.html"
+    path.write_text(html, encoding="utf-8")
+    log.warning("HTML snapshot записан: %s", path)
+
+
+# ---------------------------------------------------------------------------
+# База данни
+# ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Взаимодействие с браузъра
+# ---------------------------------------------------------------------------
+
+def accept_cookies(page):
+    for selector in SELECTORS["cookie_accept"]:
+        try:
+            page.wait_for_selector(selector, timeout=3000)
+            page.click(selector)
+            page.wait_for_timeout(1500)
+            log.info("Бисквитките приети чрез: %s", selector)
+            return
+        except Exception:
+            continue
+
+
+def wait_for_loader(page):
+    for selector in SELECTORS["loader"]:
+        try:
+            page.wait_for_selector(selector, state="detached", timeout=15000)
+            return
+        except Exception:
+            continue
+
+
+def wait_for_products(page) -> bool:
+    """Изчаква продуктовите карти. Връща False ако нищо не се зареди."""
+    for selector in SELECTORS["product_card"]:
+        try:
+            page.wait_for_selector(selector, timeout=15000)
+            return True
+        except Exception:
+            continue
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Парсване на продукт
+# ---------------------------------------------------------------------------
+
+def parse_product(product, category_name, cursor):
+    """
+    Извлича данни от един продуктов елемент.
+    Връща True при успех, False при неуспех.
+    """
+    name_el = query_first(product, SELECTORS["product_name_link"])
+    if not name_el:
+        # Непознат layout — запазваме snapshot за диагностика
+        html = product.inner_html()
+        save_html_snapshot(html, "unknown_product_card")
+        log.warning("Не е намерен линк с продуктово име. Snapshot записан.")
+        return False
+
+    name = name_el.inner_text().strip()
+    href = name_el.get_attribute("href")
+    if not href:
+        log.warning("Продукт '%s' няма href атрибут — пропуснат.", name)
+        return False
+
+    product_url = urljoin(BASE_URL, href)
+
+    # --- Ценова логика ---
+    old_price_el = query_first(product, SELECTORS["old_price"])
+    discount_price_el = query_first(product, SELECTORS["discount_price"])
+
+    if old_price_el and discount_price_el:
+        price_regular = parse_price(old_price_el.inner_text())
+        price_discount = parse_price(discount_price_el.inner_text())
+    else:
+        regular_price_el = query_first(product, SELECTORS["regular_price"])
+        price_regular = parse_price(
+            regular_price_el.inner_text() if regular_price_el else None
+        )
+        price_discount = None
+
+    if price_regular is None:
+        # Последен опит — regex върху целия текст на картата
+        full_text = product.inner_text()
+        prices = PRICE_PATTERN.findall(full_text)
+        if prices:
+            price_regular = float(prices[0].replace(",", "."))
+            log.info(
+                "Цената за '%s' е намерена чрез regex fallback: %s", name, price_regular
+            )
+        else:
+            log.warning("Не е намерена цена за '%s' (%s)", name, product_url)
+
+    # --- Pipeline: clean → validate → load ---
+    product_data = clean_product({
+        "name":        name,
+        "category":    category_name,
+        "product_url": product_url,
+        "source_site": SOURCE_SITE,
+    })
+    price_data = clean_price({
+        "price_regular":  price_regular,
+        "price_discount": price_discount,
+        "currency":       "EUR",
+    })
+
+    product_errors = validate_product(product_data)
+    price_errors   = validate_price_history(price_data)
+
+    if product_errors or price_errors:
+        log.warning(
+            "Невалидни данни за '%s' (%s) — пропуснат. Грешки: product=%s | price=%s",
+            name, product_url, product_errors or {}, price_errors or {},
+        )
+        return False
+
+    save_product_with_price(cursor, product_data, price_data)
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Scraping на категория
+# ---------------------------------------------------------------------------
+
+def scrape_category(context, cursor, conn, category_name, slug):
+    log.info("Scraping: %s", category_name)
+
+    page = context.new_page()
+    page.goto(f"{BASE_URL}/category/{slug}", timeout=60000)
+    accept_cookies(page)
+
+    page_num = 1
+
+    while True:
+        if not wait_for_products(page):
+            log.error(
+                "Не са открити продуктови карти на страница %d за '%s'. "
+                "Вероятно HTML структурата се е сменила.",
+                page_num, category_name,
+            )
+            save_html_snapshot(page.content(), f"no_products_{slug}_p{page_num}")
+            break
+
+        wait_for_loader(page)
+
+        # Намираме всички продуктови карти чрез fallback верига
+        products = []
+        for selector in SELECTORS["product_card"]:
+            products = page.query_selector_all(selector)
+            if products:
+                break
+
+        log.info("  Страница %d: %d продукта", page_num, len(products))
+
+        success_count = 0
+        for product in products:
+            try:
+                if parse_product(product, category_name, cursor):
+                    success_count += 1
+            except Exception as e:
+                log.exception("Грешка при парсване на продукт: %s", e)
+
+        # Commit след всяка страница — при Ctrl+C губим максимум 1 страница
+        conn.commit()
+        log.info("  Успешно обработени: %d / %d (commit)", success_count, len(products))
+
+        # Пагинация
+        next_button = query_first(page, SELECTORS["next_page"])
+
+        # Проверяваме дали бутонът не е disabled (някои теми го показват, но го деактивират)
+        if next_button:
+            parent = next_button.evaluate("el => el.closest('li')?.className || ''")
+            if "disabled" in parent:
+                next_button = None
+
+        if not next_button:
+            log.info("  Няма следваща страница — края на категорията.")
+            break
+
+        try:
+            wait_for_loader(page)
+            url_before = page.url
+            page.evaluate("(el) => el.click()", next_button)
+            page.wait_for_timeout(3000)
+            wait_for_loader(page)
+
+            # Ако URL-ът не се е сменил — сме на последната страница,
+            # независимо дали next_button е намерен или не.
+            if page.url == url_before:
+                log.info("  URL не се промени след клик — края на категорията.")
+                break
+
+            page_num += 1
+        except Exception as e:
+            log.error("Грешка при пагинация: %s", e)
+            break
+
+    page.close()
+
+
+# ---------------------------------------------------------------------------
+# Главна функция
+# ---------------------------------------------------------------------------
+
+def scrape_tmarket():
+    create_tables()
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=False)
+        context = browser.new_context()
+
+        for category_name, slug in CATEGORIES.items():
+            try:
+                scrape_category(context, cursor, conn, category_name, slug)
+                conn.commit()
+                log.info("Commit след категория: %s", category_name)
+            except Exception as e:
+                log.error("Грешка в категория '%s': %s", category_name, e)
+                conn.rollback()
+
+        browser.close()
+
+    conn.close()
+    log.info("Scraping завършен успешно.")
+
+
+if __name__ == "__main__":
+    scrape_tmarket()

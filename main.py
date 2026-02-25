@@ -1,7 +1,4 @@
-import pandas
-import requests
-import scrapy
-import selenium
-import playwright
+from src.tmarket_scraper import scrape_tmarket
 
-print("Environment is ready.")
+if __name__ == "__main__":
+    scrape_tmarket()

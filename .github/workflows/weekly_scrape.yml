@@ -1,0 +1,45 @@
+name: Weekly Price Scrape
+
+on:
+  schedule:
+    # Всяка неделя в 08:00 UTC (10:00 Sofia time / лятно часово)
+    - cron: "0 19 * * 3"
+  workflow_dispatch: # Позволява ръчно стартиране от GitHub UI
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Нужно за commit на products.db обратно в repo-то
+
+    steps:
+      # 1. Изтегли кода (включително products.db ако вече е commit-нат)
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Настрой Python
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # 3. Инсталирай Python зависимостите
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      # 4. Инсталирай Playwright браузъра (само Chromium — по-лек)
+      - name: Install Playwright browser
+        run: playwright install chromium --with-deps
+
+      # 5. Стартирай скрейпъра през main.py
+      - name: Run scraper
+        run: python main.py
+
+      # 6. Commit products.db обратно в repo-то (данните се натрупват с всеки run)
+      - name: Commit updated database
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git add products.db scraper.log
+          git diff --staged --quiet || git commit -m "chore: weekly scrape $(date -u +'%Y-%m-%d')"
+          git push
