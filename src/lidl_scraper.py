@@ -385,28 +385,27 @@ def scroll_and_scrape(page, cursor, conn) -> int:
 # ---------------------------------------------------------------------------
 
 def get_product_url(card, base_url: str) -> str | None:
-    """
-    Извлича пълния URL на продукта от картата.
-    Lidl понякога слага href директно на article елемента.
-    """
     # 1. Линк в name елемент
     name_link = query_first(card, SELECTORS["product_name_link"])
     if name_link:
         href = name_link.get_attribute("href")
         if href:
-            return href if href.startswith("http") else base_url + href
+            full = href if href.startswith("http") else base_url + href
+            return full.split("#")[0]
 
     # 2. href директно на card елемента
     href = card.get_attribute("href")
     if href:
-        return href if href.startswith("http") else base_url + href
+        full = href if href.startswith("http") else base_url + href
+        return full.split("#")[0]
 
     # 3. Всеки <a> вътре в картата
     any_link = card.query_selector("a[href]")
     if any_link:
         href = any_link.get_attribute("href")
         if href:
-            return href if href.startswith("http") else base_url + href
+            full = href if href.startswith("http") else base_url + href
+            return full.split("#")[0]
 
     return None
 
