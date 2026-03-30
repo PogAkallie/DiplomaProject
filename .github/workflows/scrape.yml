@@ -1,53 +1,35 @@
-# =============================================================
-# GitHub Actions Workflow: Автоматизирано събиране на ценови данни
-# Изпълнява скрейпърите веднъж седмично и запазва данните в репото
-# =============================================================
-
 name: Weekly Price Scraping
 
-# ─── КОГА да се изпълнява ───
 on:
-  # По график: всяка неделя в 06:00 UTC (09:00 българско лятно време)
   schedule:
-    - cron: '0 6 * * 1'
-
-  # Ръчно стартиране от GitHub интерфейса (полезно за тестване)
+    - cron: '0 6 * * 1'  # всеки понеделник 06:00 UTC
   workflow_dispatch:
 
-# ─── КАКВО да се изпълнява ───
 jobs:
   scrape:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted   # ← ТОВА е промяната
 
     steps:
-      # 1. Изтегли кода от репото
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Настрой Python
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.13'
 
-      # 3. Инсталирай Python зависимостите
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      # 4. Инсталирай Playwright браузъра (Chromium)
       - name: Install Playwright browsers
-        run: |
-          playwright install chromium
-          playwright install-deps chromium
+        run: playwright install chromium
+        # ← махната е playwright install-deps (Linux-only)
 
-      # 5. Изпълни скрейпърите
       - name: Run scrapers
-        run: |
-          python main.py
+        run: python main.py
 
-      # 5.5 Качи HTML snapshots и лог за дебъгване
       - name: Upload debug artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -58,13 +40,11 @@ jobs:
             scraper.log
           retention-days: 7
           if-no-files-found: ignore
-          
-      # 6. Commit и push на обновените данни обратно в репото
+
       - name: Commit and push data
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
-          # Commit само ако има промени (за да не се чупи ако няма нови данни)
           git diff --staged --quiet || git commit -m "📊 Автоматично обновяване на ценови данни - $(date +'%Y-%m-%d')"
           git push
