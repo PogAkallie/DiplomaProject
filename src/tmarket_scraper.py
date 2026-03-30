@@ -1,7 +1,7 @@
 from playwright.sync_api import sync_playwright
 import re
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from urllib.parse import urljoin
 from pathlib import Path
 
@@ -10,9 +10,9 @@ from pipeline.validator import validate_product, validate_price_history
 from pipeline.loader import save_product_with_price
 from database.database import get_connection, create_tables
 
-# ---------------------------------------------------------------------------
+# -------------------
 # Конфигурация
-# ---------------------------------------------------------------------------
+# -------------------
 
 BASE_URL = "https://tmarketonline.bg"
 SOURCE_SITE = "tmarket"
@@ -20,14 +20,6 @@ SOURCE_SITE = "tmarket"
 # Директория за HTML snapshot-и при непознати структури
 SNAPSHOT_DIR = Path("html_snapshots")
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    handlers=[
-        logging.FileHandler("scraper.log", encoding="utf-8"),
-        logging.StreamHandler(),
-    ],
-)
 log = logging.getLogger(__name__)
 
 CATEGORIES = {
@@ -110,8 +102,8 @@ SELECTORS = {
     ],
 
     # Бутон "следваща страница"
-    # ВАЖНО: Само селектори с :not(.disabled) — широки selector-и без тази guard
-    # матчват елементи дори на последна страница и причиняват безкраен цикъл!
+    # Само селектори с :not(.disabled) - широки selector-и без тази guard
+    # мачват елементи дори на последна страница и причиняват безкраен цикъл!
     "next_page": [
         "li.next:not(.disabled) a",
         "li.page-item.next:not(.disabled) a",
@@ -144,7 +136,7 @@ def parse_price(price_text: str | None) -> float | None:
       - "1,99" / "1.99"
       - "1,99 лв" / "1.99€"
       - всякакви допълнителни символи около числото
-    Regex като последна мрежа — устойчив на промени в суфикси/префикси.
+    Regex като последна мрежа - устойчив на промени в суфикси/префикси.
     """
     if not price_text:
         return None
@@ -172,15 +164,10 @@ def parse_price(price_text: str | None) -> float | None:
 def save_html_snapshot(html: str, label: str) -> None:
     """Записва HTML snapshot за по-лесна диагностика при структурни промени."""
     SNAPSHOT_DIR.mkdir(exist_ok=True)
-    timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")    
     path = SNAPSHOT_DIR / f"{label}_{timestamp}.html"
     path.write_text(html, encoding="utf-8")
     log.warning("HTML snapshot записан: %s", path)
-
-
-# ---------------------------------------------------------------------------
-# База данни
-# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
@@ -339,7 +326,7 @@ def scrape_category(context, cursor, conn, category_name, slug):
             except Exception as e:
                 log.exception("Грешка при парсване на продукт: %s", e)
 
-        # Commit след всяка страница — при Ctrl+C губим максимум 1 страница
+        # Commit след всяка страница
         conn.commit()
         log.info("  Успешно обработени: %d / %d (commit)", success_count, len(products))
 
@@ -353,7 +340,7 @@ def scrape_category(context, cursor, conn, category_name, slug):
                 next_button = None
 
         if not next_button:
-            log.info("  Няма следваща страница — края на категорията.")
+            log.info("  Няма следваща страница - края на категорията.")
             break
 
         try:
@@ -366,7 +353,7 @@ def scrape_category(context, cursor, conn, category_name, slug):
             # Ако URL-ът не се е сменил — сме на последната страница,
             # независимо дали next_button е намерен или не.
             if page.url == url_before:
-                log.info("  URL не се промени след клик — края на категорията.")
+                log.info("  URL не се промени след клик - края на категорията.")
                 break
 
             page_num += 1
@@ -387,8 +374,31 @@ def scrape_tmarket():
     cursor = conn.cursor()
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        context = browser.new_context()
+        browser = p.chromium.launch(
+            headless=True,
+            args=["--disable-blink-features=AutomationControlled"],
+        )
+        context = browser.new_context(
+            # Реален user-agent на Chrome 131 на Windows 11
+            user_agent=(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/131.0.0.0 Safari/537.36"
+            ),
+            viewport={"width": 1366, "height": 768},
+            java_script_enabled=True,
+            extra_http_headers={
+                "Accept-Language": "bg-BG,bg;q=0.9,en;q=0.8",
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+                "sec-ch-ua": '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+                "sec-ch-ua-mobile": "?0",
+                "sec-ch-ua-platform": '"Windows"',
+            },
+        )
+        # Скрива webdriver флага — основният начин по който сайтовете засичат ботове
+        context.add_init_script(
+            "Object.defineProperty(navigator, 'webdriver', { get: () => undefined });"
+        )
 
         for category_name, slug in CATEGORIES.items():
             try:
@@ -406,4 +416,12 @@ def scrape_tmarket():
 
 
 if __name__ == "__main__":
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+        handlers=[
+            logging.FileHandler("scraper.log", encoding="utf-8"),
+            logging.StreamHandler(),
+        ],
+    )
     scrape_tmarket()
