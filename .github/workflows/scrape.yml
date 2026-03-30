@@ -46,6 +46,18 @@ jobs:
       - name: Run scrapers
         run: |
           python main.py
+
+      # 5.5 Качи HTML snapshots и лог за дебъгване
+      - name: Upload debug artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-snapshots
+          path: |
+            html_snapshots/
+            scraper.log
+          retention-days: 7
+          if-no-files-found: ignore
           
       # 6. Commit и push на обновените данни обратно в репото
       - name: Commit and push data
