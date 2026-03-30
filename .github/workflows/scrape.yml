@@ -45,8 +45,8 @@ jobs:
       # 5. Изпълни скрейпърите
       - name: Run scrapers
         run: |
-          python main.py --scraper all
-
+          python main.py
+          
       # 6. Commit и push на обновените данни обратно в репото
       - name: Commit and push data
         run: |
