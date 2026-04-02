@@ -8,12 +8,12 @@ log = logging.getLogger(__name__)
 
 
 def run_tmarket():
-    log.info("=== Стартиране: T-Market scraper ===")
+    log.info("=== Staring: T-Market scraper ===")
     scrape_tmarket()
 
 
 def run_lidl():
-    log.info("=== Стартиране: Lidl scraper ===")
+    log.info("=== Starting: Lidl scraper ===")
     scrape_lidl()
 
 

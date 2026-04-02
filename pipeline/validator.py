@@ -59,26 +59,26 @@ def validate_product(data: dict) -> dict:
     # --- name ---
     name = data.get("name")
     if not name or not str(name).strip():
-        errors["name"] = "Липсва или е празно задължително поле 'name'."
+        errors["name"] = "Required field 'name' is missing or empty."
 
     # --- product_url ---
     product_url = data.get("product_url")
     if not product_url or not str(product_url).strip():
-        errors["product_url"] = "Липсва задължително поле 'product_url'."
+        errors["product_url"] = "Required field 'product_url' is missing or empty."
     elif not _is_valid_url(str(product_url)):
         errors["product_url"] = (
-            f"Невалиден URL '{product_url}'. Трябва да започва с http:// или https://."
+            f"Invalid URL '{product_url}'. Must start with http:// or https://."
         )
 
     # --- source_site ---
     source_site = data.get("source_site")
     if not source_site or not str(source_site).strip():
-        errors["source_site"] = "Липсва задължително поле 'source_site'."
+        errors["source_site"] = "Required field 'source_site' is missing or empty."
 
     # --- category (незадължително, но ако е подадено — не трябва да е само whitespace) ---
     category = data.get("category")
     if category is not None and not str(category).strip():
-        errors["category"] = "Полето 'category' е подадено, но е празен низ."
+        errors["category"] = "Required field 'category' is missing or empty."
 
     return errors
 
@@ -119,14 +119,14 @@ def validate_price_history(data: dict) -> dict:
     # --- currency (незадължително — ако липсва, скрейпърът ползва default) ---
     currency = data.get("currency")
     if currency is not None and not str(currency).strip():
-        errors["currency"] = "Полето 'currency' е подадено, но е празен низ."
+        errors["currency"] = "Field 'currency' is provided but is empty."
 
     # --- price_regular ---
     price_regular = data.get("price_regular")
     has_regular = price_regular is not None
     if has_regular and not _is_non_negative_number(price_regular):
         errors["price_regular"] = (
-            f"'price_regular' трябва да е неотрицателно число, получено: '{price_regular}'."
+            f"'price_regular' must be a non-negative number obtained: '{price_regular}'."
         )
 
     # --- price_discount ---
@@ -134,12 +134,12 @@ def validate_price_history(data: dict) -> dict:
     has_discount = price_discount is not None
     if has_discount and not _is_non_negative_number(price_discount):
         errors["price_discount"] = (
-            f"'price_discount' трябва да е неотрицателно число, получено: '{price_discount}'."
+            f"'price_discount' must be a non-negative number obtained: '{price_discount}'."
         )
 
     # --- поне една цена трябва да присъства ---
     if not has_regular and not has_discount:
-        errors["price"] = "Трябва да е подадено поне 'price_regular' или 'price_discount'."
+        errors["price"] = "At least one of 'price_regular' or 'price_discount' must be provided."
 
     # --- отстъпката не може да надвишава редовната цена ---
     if (
@@ -150,8 +150,8 @@ def validate_price_history(data: dict) -> dict:
     ):
         if float(price_discount) > float(price_regular):
             errors["price_discount"] = (
-                f"'price_discount' ({price_discount}) не може да е по-висока "
-                f"от 'price_regular' ({price_regular})."
+                f"'price_discount' ({price_discount}) cannot be higher "
+                f"than 'price_regular' ({price_regular})."
             )
 
     return errors

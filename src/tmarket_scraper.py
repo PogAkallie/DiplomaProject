@@ -157,7 +157,7 @@ def parse_price(price_text: str | None) -> float | None:
         except ValueError:
             pass
 
-    log.warning("Не може да се парсне цена от: %r", price_text)
+    log.warning("Unable to parse price from: %r", price_text)
     return None
 
 
@@ -167,7 +167,7 @@ def save_html_snapshot(html: str, label: str) -> None:
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")    
     path = SNAPSHOT_DIR / f"{label}_{timestamp}.html"
     path.write_text(html, encoding="utf-8")
-    log.warning("HTML snapshot записан: %s", path)
+    log.warning("HTML snapshot saved: %s", path)
 
 
 # ---------------------------------------------------------------------------
@@ -180,7 +180,7 @@ def accept_cookies(page):
             page.wait_for_selector(selector, timeout=3000)
             page.click(selector)
             page.wait_for_timeout(1500)
-            log.info("Бисквитките приети чрез: %s", selector)
+            log.info("Cookies accepted through: %s", selector)
             return
         except Exception:
             continue
@@ -220,13 +220,13 @@ def parse_product(product, category_name, cursor):
         # Непознат layout — запазваме snapshot за диагностика
         html = product.inner_html()
         save_html_snapshot(html, "unknown_product_card")
-        log.warning("Не е намерен линк с продуктово име. Snapshot записан.")
+        log.warning("No link found with product name. Snapshot saved.")
         return False
 
     name = name_el.inner_text().strip()
     href = name_el.get_attribute("href")
     if not href:
-        log.warning("Продукт '%s' няма href атрибут — пропуснат.", name)
+        log.warning("Product '%s' has no href attribute - skipped.", name)
         return False
 
     product_url = urljoin(BASE_URL, href)
@@ -252,10 +252,10 @@ def parse_product(product, category_name, cursor):
         if prices:
             price_regular = float(prices[0].replace(",", "."))
             log.info(
-                "Цената за '%s' е намерена чрез regex fallback: %s", name, price_regular
+                "Price for '%s' found using regex fallback: %s", name, price_regular
             )
         else:
-            log.warning("Не е намерена цена за '%s' (%s)", name, product_url)
+            log.warning("No price found for '%s' (%s)", name, product_url)
 
     # --- Pipeline: clean → validate → load ---
     product_data = clean_product({
@@ -275,7 +275,7 @@ def parse_product(product, category_name, cursor):
 
     if product_errors or price_errors:
         log.warning(
-            "Невалидни данни за '%s' (%s) — пропуснат. Грешки: product=%s | price=%s",
+            "Invalid data for '%s' (%s) — skipped. Errors: product=%s | price=%s",
             name, product_url, product_errors or {}, price_errors or {},
         )
         return False
@@ -300,8 +300,8 @@ def scrape_category(context, cursor, conn, category_name, slug):
     while True:
         if not wait_for_products(page):
             log.error(
-                "Не са открити продуктови карти на страница %d за '%s'. "
-                "Вероятно HTML структурата се е сменила.",
+                "No product cards found on page %d for '%s'. "
+                "Probably the HTML structure has changed.",
                 page_num, category_name,
             )
             save_html_snapshot(page.content(), f"no_products_{slug}_p{page_num}")
@@ -316,7 +316,7 @@ def scrape_category(context, cursor, conn, category_name, slug):
             if products:
                 break
 
-        log.info("  Страница %d: %d продукта", page_num, len(products))
+        log.info("  Page %d: %d products", page_num, len(products))
 
         success_count = 0
         for product in products:
@@ -324,11 +324,11 @@ def scrape_category(context, cursor, conn, category_name, slug):
                 if parse_product(product, category_name, cursor):
                     success_count += 1
             except Exception as e:
-                log.exception("Грешка при парсване на продукт: %s", e)
+                log.exception("Error parsing product: %s", e)
 
         # Commit след всяка страница
         conn.commit()
-        log.info("  Успешно обработени: %d / %d (commit)", success_count, len(products))
+        log.info("  Successfully processed: %d / %d (commit)", success_count, len(products))
 
         # Пагинация
         next_button = query_first(page, SELECTORS["next_page"])
@@ -340,7 +340,7 @@ def scrape_category(context, cursor, conn, category_name, slug):
                 next_button = None
 
         if not next_button:
-            log.info("  Няма следваща страница - края на категорията.")
+            log.info("  No next page button found - end of category.")
             break
 
         try:
@@ -353,12 +353,12 @@ def scrape_category(context, cursor, conn, category_name, slug):
             # Ако URL-ът не се е сменил — сме на последната страница,
             # независимо дали next_button е намерен или не.
             if page.url == url_before:
-                log.info("  URL не се промени след клик - края на категорията.")
+                log.info("  URL not changed after click - end of category.")
                 break
 
             page_num += 1
         except Exception as e:
-            log.error("Грешка при пагинация: %s", e)
+            log.error("Error during pagination: %s", e)
             break
 
     page.close()
@@ -404,15 +404,15 @@ def scrape_tmarket():
             try:
                 scrape_category(context, cursor, conn, category_name, slug)
                 conn.commit()
-                log.info("Commit след категория: %s", category_name)
+                log.info("Commit after category: %s", category_name)
             except Exception as e:
-                log.error("Грешка в категория '%s': %s", category_name, e)
+                log.error("Error in category '%s': %s", category_name, e)
                 conn.rollback()
 
         browser.close()
 
     conn.close()
-    log.info("Scraping завършен успешно.")
+    log.info("Scraping completed successfully.")
 
 
 if __name__ == "__main__":

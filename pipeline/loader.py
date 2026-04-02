@@ -45,7 +45,7 @@ def get_or_create_product(
         "INSERT INTO products (name, category, product_url, source_site) VALUES (?, ?, ?, ?)",
         (name, category, product_url, source_site),
     )
-    log.debug("Нов продукт: '%s' (%s)", name, source_site)
+    log.debug("New product: '%s' (%s)", name, source_site)
     return cursor.lastrowid
 
 
@@ -77,7 +77,7 @@ def insert_price_history(
         (product_id, price_regular, price_discount, currency, scraped_at),
     )
     log.debug(
-        "Цена записана: product_id=%d, regular=%s, discount=%s, currency=%s",
+        "Price saved: product_id=%d, regular=%s, discount=%s, currency=%s",
         product_id, price_regular, price_discount, currency,
     )
 

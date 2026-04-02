@@ -174,7 +174,7 @@ def parse_price(price_text: str | None) -> float | None:
         except ValueError:
             pass
 
-    log.warning("Не може да се парсне цена от: %r", price_text)
+    log.warning("Unable to parse price from: %r", price_text)
     return None
 
 
@@ -201,7 +201,7 @@ def save_html_snapshot(html: str, label: str) -> None:
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     path = SNAPSHOT_DIR / f"{label}_{timestamp}.html"
     path.write_text(html, encoding="utf-8")
-    log.warning("HTML snapshot записан: %s", path)
+    log.warning("HTML snapshot saved: %s", path)
 
 
 # ---------------------------------------------------------------------------
@@ -215,11 +215,11 @@ def accept_cookies(page) -> None:
             page.wait_for_selector(selector, timeout=5000)
             page.click(selector)
             page.wait_for_timeout(1500)
-            log.info("Бисквитките приети чрез: %s", selector)
+            log.info("Cookies accepted through: %s", selector)
             return
         except Exception:
             continue
-    log.info("Cookie банер не е намерен или вече е приет.")
+    log.info("Cookie banner not found or already accepted.")
 
 
 def wait_for_products(page) -> bool:
@@ -258,10 +258,10 @@ def load_all_products(page) -> int:
                     page.wait_for_timeout(500)
                     load_more_btn.click()
                     page.wait_for_timeout(2500)
-                    log.info("  'Зареди още' — клик %d", attempts)
+                    log.info("  'Load more' — click %d", attempts)
                     continue
                 except Exception as e:
-                    log.warning("  Грешка при клик на 'Зареди още': %s", e)
+                    log.warning("  Error clicking 'Load more': %s", e)
 
         # Ако няма бутон — скролваме до дъното
         prev_height = page.evaluate("document.body.scrollHeight")
@@ -270,7 +270,7 @@ def load_all_products(page) -> int:
         new_height = page.evaluate("document.body.scrollHeight")
 
         if new_height == prev_height:
-            log.info("  Всички продукти заредени (scroll достигна дъното).")
+            log.info("  All products loaded (scroll reached the bottom).")
             break
 
     return attempts
@@ -323,7 +323,7 @@ def scrape_visible_cards(page, cursor, seen_ids: set) -> int:
             if parse_product(card, cursor):
                 new_success += 1
         except Exception as e:
-            log.warning("Грешка при парсване на карта: %s", e)
+            log.warning("Error parsing product card: %s", e)
 
     return new_success
 
@@ -347,7 +347,7 @@ def scroll_and_scrape(page, cursor, conn) -> int:
     current_pos = 0
 
     log.info(
-        "Скролване и парсване: височина=%d, viewport=%d, стъпка=%d",
+        "Scrolling and parsing: height=%d, viewport=%d, step=%d",
         total_height, viewport_height, scroll_step,
     )
 
@@ -359,7 +359,7 @@ def scroll_and_scrape(page, cursor, conn) -> int:
         if new > 0:
             conn.commit()
             log.info(
-                "  Позиция %d/%d — нови: %d, общо: %d (commit)",
+                "  Position %d/%d — new: %d, total: %d (commit)",
                 current_pos, total_height, new, success_count,
             )
 
@@ -460,12 +460,12 @@ def parse_product(card, cursor) -> bool:
     if not name:
         html = card.inner_html()
         save_html_snapshot(html, "unknown_product_card_lidl")
-        log.warning("Не е намерено продуктово име. Snapshot записан.")
+        log.warning("Product name not found. Snapshot saved.")
         return False
 
     product_url = get_product_url(card, BASE_URL)
     if not product_url:
-        log.warning("Продукт '%s' няма URL — пропуснат.", name)
+        log.warning("Product '%s' has no URL — skipped.", name)
         return False
 
     # --- Ценова логика ---
@@ -503,7 +503,7 @@ def parse_product(card, cursor) -> bool:
                 if eur_price is not None:
                     current_price_eur = float(eur_price)
                     log.info(
-                        "Цената за '%s' взета от JSON: %.2f EUR",
+                        "Price for '%s' taken from JSON: %.2f EUR",
                         name, current_price_eur,
                     )
             except Exception:
@@ -529,7 +529,7 @@ def parse_product(card, cursor) -> bool:
         if eur_prices:
             price_regular = float(eur_prices[0].replace(",", "."))
             log.info(
-                "Цената за '%s' е намерена чрез regex fallback: %.2f EUR",
+                "Price for '%s' found via regex fallback: %.2f EUR",
                 name, price_regular,
             )
         else:
@@ -537,7 +537,7 @@ def parse_product(card, cursor) -> bool:
             if prices:
                 price_regular = float(prices[0].replace(",", "."))
             else:
-                log.warning("Не е намерена цена за '%s' (%s)", name, product_url)
+                log.warning("Price not found for '%s' (%s)", name, product_url)
 
     # --- Pipeline: clean → validate → load ---
     product_data = clean_product({
@@ -557,8 +557,8 @@ def parse_product(card, cursor) -> bool:
 
     if product_errors or price_errors:
         log.warning(
-            "Невалидни данни за '%s' (%s) — пропуснат. "
-            "Грешки: product=%s | price=%s",
+            "Invalid data for '%s' (%s) — skipped. "
+            "Errors: product=%s | price=%s",
             name, product_url,
             product_errors or {},
             price_errors or {},
@@ -630,35 +630,35 @@ def scrape_lidl():
             # Изчакваме продуктите да се появят
             if not wait_for_products(page):
                 log.error(
-                    "Не са открити продуктови карти. "
-                    "Вероятно HTML структурата се е сменила."
+                    "No product cards found. "
+                    "The HTML structure has probably changed."
                 )
                 save_html_snapshot(page.content(), "no_products_lidl")
                 return
 
             # Зареждаме всички продукти (load more)
-            log.info("Зареждаме всички продукти...")
+            log.info("Loading all products...")
             clicks = load_all_products(page)
-            log.info("Load more кликове: %d", clicks)
+            log.info("Load more clicks: %d", clicks)
 
             # Скролваме и парсваме инкрементално
-            log.info("Скролване и парсване на продукти...")
+            log.info("Scrolling and parsing products...")
             success_count = scroll_and_scrape(page, cursor, conn)
 
             log.info(
-                "Готово. Успешно обработени: %d",
+                "Done. Successfully processed: %d",
                 success_count,
             )
 
         except Exception as e:
-            log.exception("Фатална грешка: %s", e)
+            log.exception("Fatal error: %s", e)
             conn.rollback()
         finally:
             page.close()
             browser.close()
 
     conn.close()
-    log.info("Scraping на Lidl завършен.")
+    log.info("Lidl scraping completed.")
 
 
 if __name__ == "__main__":
