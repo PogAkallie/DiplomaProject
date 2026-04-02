@@ -2,13 +2,12 @@ name: Weekly Price Scraping
 
 on:
   schedule:
-    - cron: '0 6 * * 1'  # всеки понеделник 06:00 UTC
+    - cron: '0 18 * * 1'   # Every Monday at 18:00 UTC (21:00 bulgarian time)
   workflow_dispatch:
 
 jobs:
   scrape:
-    runs-on: self-hosted   # ← ТОВА е промяната
-
+    runs-on: self-hosted  
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,7 +24,7 @@ jobs:
 
       - name: Install Playwright browsers
         run: playwright install chromium
-        # ← махната е playwright install-deps (Linux-only)
+        
 
       - name: Run scrapers
         run: python main.py
