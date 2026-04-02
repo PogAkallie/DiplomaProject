@@ -22,3 +22,5 @@ Thumbs.db
 
 # Data files (optional - ако не искаш да качваш суровите данни)
 data/raw/
+
+html_snapshots/
