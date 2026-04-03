@@ -382,45 +382,47 @@ def scrape_tmarket():
     conn = get_connection()
     cursor = conn.cursor()
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=["--disable-blink-features=AutomationControlled"],
-        )
-        context = browser.new_context(
-            # Реален user-agent на Chrome 131 на Windows 11
-            user_agent=(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/131.0.0.0 Safari/537.36"
-            ),
-            viewport={"width": 1366, "height": 768},
-            java_script_enabled=True,
-            extra_http_headers={
-                "Accept-Language": "bg-BG,bg;q=0.9,en;q=0.8",
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-                "sec-ch-ua": '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
-                "sec-ch-ua-mobile": "?0",
-                "sec-ch-ua-platform": '"Windows"',
-            },
-        )
-        # Скрива webdriver флага — основният начин по който сайтовете засичат ботове
-        context.add_init_script(
-            "Object.defineProperty(navigator, 'webdriver', { get: () => undefined });"
-        )
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(
+                headless=True,
+                args=["--disable-blink-features=AutomationControlled"],
+            )
+            context = browser.new_context(
+                # Реален user-agent на Chrome 131 на Windows 11
+                user_agent=(
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/131.0.0.0 Safari/537.36"
+                ),
+                viewport={"width": 1366, "height": 768},
+                java_script_enabled=True,
+                extra_http_headers={
+                    "Accept-Language": "bg-BG,bg;q=0.9,en;q=0.8",
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+                    "sec-ch-ua": '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+                    "sec-ch-ua-mobile": "?0",
+                    "sec-ch-ua-platform": '"Windows"',
+                },
+            )
+            # Скрива webdriver флага — основният начин по който сайтовете засичат ботове
+            context.add_init_script(
+                "Object.defineProperty(navigator, 'webdriver', { get: () => undefined });"
+            )
 
-        for category_name, slug in CATEGORIES.items():
-            try:
-                scrape_category(context, cursor, conn, category_name, slug)
-                conn.commit()
-                log.info("Commit after category: %s", category_name)
-            except Exception as e:
-                log.error("Error in category '%s': %s", category_name, e)
-                conn.rollback()
+            for category_name, slug in CATEGORIES.items():
+                try:
+                    scrape_category(context, cursor, conn, category_name, slug)
+                    conn.commit()
+                    log.info("Commit after category: %s", category_name)
+                except Exception as e:
+                    log.error("Error in category '%s': %s", category_name, e)
+                    conn.rollback()
 
-        browser.close()
+            browser.close()
+    finally:
+        conn.close()
 
-    conn.close()
     log.info("Scraping completed successfully.")
 
 

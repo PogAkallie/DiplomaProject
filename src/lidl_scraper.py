@@ -580,86 +580,88 @@ def scrape_lidl():
     conn = get_connection()
     cursor = conn.cursor()
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=[
-                "--disable-blink-features=AutomationControlled",
-                "--no-sandbox",
-                "--disable-setuid-sandbox",
-            ],
-        )
-        context = browser.new_context(
-            user_agent=(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/146.0.0.0 Safari/537.36 Edg/146.0.0.0"
-            ),
-            viewport={"width": 1920, "height": 1080},
-            java_script_enabled=True,
-            locale="bg-BG",
-            extra_http_headers={
-                "Accept-Language": "bg-BG,bg;q=0.9,en-US;q=0.8,en;q=0.7",
-                "Accept": (
-                    "text/html,application/xhtml+xml,application/xml;"
-                    "q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8"
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(
+                headless=True,
+                args=[
+                    "--disable-blink-features=AutomationControlled",
+                    "--no-sandbox",
+                    "--disable-setuid-sandbox",
+                ],
+            )
+            context = browser.new_context(
+                user_agent=(
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/146.0.0.0 Safari/537.36 Edg/146.0.0.0"
                 ),
-                "sec-ch-ua": (
-                    '"Chromium";v="146", "Not-A.Brand";v="24", '
-                    '"Microsoft Edge";v="146"'
-                ),
-                "sec-ch-ua-mobile": "?0",
-                "sec-ch-ua-platform": '"Windows"',
-                "Referer": "https://www.lidl.bg/",
-            },
-        )
-
-        # Скрива webdriver флага
-        context.add_init_script(
-            "Object.defineProperty(navigator, 'webdriver', { get: () => undefined });"
-        )
-
-        page = context.new_page()
-
-        try:
-            log.info("Отваряме: %s", CATEGORY_URL)
-            page.goto(CATEGORY_URL, wait_until="domcontentloaded", timeout=60000)
-            page.wait_for_timeout(2000)
-
-            # Cookie банер
-            accept_cookies(page)
-
-            # Изчакваме продуктите да се появят
-            if not wait_for_products(page):
-                log.error(
-                    "No product cards found. "
-                    "The HTML structure has probably changed."
-                )
-                save_html_snapshot(page.content(), "no_products_lidl")
-                return
-
-            # Зареждаме всички продукти (load more)
-            log.info("Loading all products...")
-            clicks = load_all_products(page)
-            log.info("Load more clicks: %d", clicks)
-
-            # Скролваме и парсваме инкрементално
-            log.info("Scrolling and parsing products...")
-            success_count = scroll_and_scrape(page, cursor, conn)
-
-            log.info(
-                "Done. Successfully processed: %d",
-                success_count,
+                viewport={"width": 1920, "height": 1080},
+                java_script_enabled=True,
+                locale="bg-BG",
+                extra_http_headers={
+                    "Accept-Language": "bg-BG,bg;q=0.9,en-US;q=0.8,en;q=0.7",
+                    "Accept": (
+                        "text/html,application/xhtml+xml,application/xml;"
+                        "q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8"
+                    ),
+                    "sec-ch-ua": (
+                        '"Chromium";v="146", "Not-A.Brand";v="24", '
+                        '"Microsoft Edge";v="146"'
+                    ),
+                    "sec-ch-ua-mobile": "?0",
+                    "sec-ch-ua-platform": '"Windows"',
+                    "Referer": "https://www.lidl.bg/",
+                },
             )
 
-        except Exception as e:
-            log.exception("Fatal error: %s", e)
-            conn.rollback()
-        finally:
-            page.close()
-            browser.close()
+            # Скрива webdriver флага
+            context.add_init_script(
+                "Object.defineProperty(navigator, 'webdriver', { get: () => undefined });"
+            )
 
-    conn.close()
+            page = context.new_page()
+
+            try:
+                log.info("Отваряме: %s", CATEGORY_URL)
+                page.goto(CATEGORY_URL, wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_timeout(2000)
+
+                # Cookie банер
+                accept_cookies(page)
+
+                # Изчакваме продуктите да се появят
+                if not wait_for_products(page):
+                    log.error(
+                        "No product cards found. "
+                        "The HTML structure has probably changed."
+                    )
+                    save_html_snapshot(page.content(), "no_products_lidl")
+                    return
+
+                # Зареждаме всички продукти (load more)
+                log.info("Loading all products...")
+                clicks = load_all_products(page)
+                log.info("Load more clicks: %d", clicks)
+
+                # Скролваме и парсваме инкрементално
+                log.info("Scrolling and parsing products...")
+                success_count = scroll_and_scrape(page, cursor, conn)
+
+                log.info(
+                    "Done. Successfully processed: %d",
+                    success_count,
+                )
+
+            except Exception as e:
+                log.exception("Fatal error: %s", e)
+                conn.rollback()
+            finally:
+                page.close()
+                browser.close()
+    finally:
+        conn.close()
+
     log.info("Lidl scraping completed.")
 
 

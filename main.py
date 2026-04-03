@@ -8,7 +8,7 @@ log = logging.getLogger(__name__)
 
 
 def run_tmarket():
-    log.info("=== Staring: T-Market scraper ===")
+    log.info("=== Starting: T-Market scraper ===")
     scrape_tmarket()
 
 
@@ -28,10 +28,23 @@ if __name__ == "__main__":
     )
 
     args = sys.argv[1:]
+    failed = []
 
     if not args or "tmarket" in args:
-        run_tmarket()
+        try:
+            run_tmarket()
+        except Exception as e:
+            log.exception("T-Market scraper failed: %s", e)
+            failed.append("tmarket")
 
     if not args or "lidl" in args:
-        run_lidl()
+        try:
+            run_lidl()
+        except Exception as e:
+            log.exception("Lidl scraper failed: %s", e)
+            failed.append("lidl")
+
+    if failed:
+        log.error("Failed scrapers: %s", ", ".join(failed))
+        sys.exit(1)
 
