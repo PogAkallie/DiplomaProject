@@ -353,10 +353,9 @@ def scrape_category(context, cursor, conn, category_name, slug):
             break
 
         try:
-            wait_for_loader(page)
             url_before = page.url
             page.evaluate("(el) => el.click()", next_button)
-            page.wait_for_timeout(3000)
+            page.wait_for_timeout(1500)
             wait_for_loader(page)
 
             # Ако URL-ът не се е сменил — сме на последната страница,
