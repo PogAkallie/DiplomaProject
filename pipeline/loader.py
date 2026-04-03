@@ -34,12 +34,19 @@ def get_or_create_product(
     Очаква почистени и валидирани стойности.
     """
     cursor.execute(
-        "SELECT id FROM products WHERE product_url = ? AND source_site = ?",
+        "SELECT id, name, category FROM products WHERE product_url = ? AND source_site = ?",
         (product_url, source_site),
     )
     row = cursor.fetchone()
     if row:
-        return row[0]
+        existing_id, existing_name, existing_category = row
+        if existing_name != name or existing_category != category:
+            cursor.execute(
+                "UPDATE products SET name = ?, category = ? WHERE id = ?",
+                (name, category, existing_id),
+            )
+            log.debug("Updated product #%d: '%s' → '%s'", existing_id, existing_name, name)
+        return existing_id
 
     cursor.execute(
         "INSERT INTO products (name, category, product_url, source_site) VALUES (?, ?, ?, ?)",
@@ -65,7 +72,24 @@ def insert_price_history(
 
     scraped_at се генерира тук — в UTC — за да е консистентно
     независимо от часовата зона на машината.
+
+    Ако вече има запис за същия продукт на същата дата — пропуска се,
+    за да се избегнат дубликати при повторно пускане.
     """
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    cursor.execute(
+        """
+        SELECT 1 FROM price_history
+        WHERE product_id = ? AND scraped_at LIKE ? || '%'
+        LIMIT 1
+        """,
+        (product_id, today),
+    )
+    if cursor.fetchone():
+        log.debug("Price already recorded today for product_id=%d — skipped.", product_id)
+        return
+
     scraped_at = datetime.now(timezone.utc).isoformat()
 
     cursor.execute(
