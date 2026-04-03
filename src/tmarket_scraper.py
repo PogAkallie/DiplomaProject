@@ -59,31 +59,21 @@ SELECTORS = {
         "a[href*='/product/']",
     ],
 
-    # Стара (зачеркната) цена при намаление
+    # Стара (зачеркната) цена при намаление (EUR от bgn2eur)
     "old_price": [
         "del._product-price-old span.bgn2eur-primary-currency",
-        "del._product-price-old",
-        "del.price-old span",
-        "del.old-price",
-        ".price-was",
-        "[data-price-old]",
+        "del.price-old span.bgn2eur-primary-currency",
     ],
 
-    # Намалена цена
+    # Намалена цена (EUR от bgn2eur)
     "discount_price": [
         "span._product-price-compare span.bgn2eur-primary-currency",
-        "span._product-price-compare",
-        ".price-discount span",
-        ".price-new",
-        "[data-price-discount]",
+        ".price-discount span.bgn2eur-primary-currency",
     ],
 
-    # Обикновена (пълна) цена без намаление
+    # Обикновена (пълна) цена без намаление (EUR от bgn2eur)
     "regular_price": [
         "span.bgn2eur-primary-currency",
-        ".product-price span",
-        ".price",
-        "[data-price]",
     ],
 
     # Бутон "приемам бисквитките"
@@ -109,9 +99,6 @@ SELECTORS = {
         "li.page-item.next:not(.disabled) a",
     ],
 }
-
-# Фиксиран курс BGN → EUR (официален курс за еврозоната)
-BGN_TO_EUR_RATE = 1.95583
 
 # Regex за числа от вида: 1,99 / 1.99 / 12.50 лв / 2,49€
 PRICE_PATTERN = re.compile(r"(\d+[.,]\d{2})")
@@ -259,12 +246,6 @@ def parse_product(product, category_name, cursor):
             )
         else:
             log.warning("No price found for '%s' (%s)", name, product_url)
-
-    # --- Конвертиране BGN → EUR (T-Market показва цени в лв) ---
-    if price_regular is not None:
-        price_regular = round(price_regular / BGN_TO_EUR_RATE, 2)
-    if price_discount is not None:
-        price_discount = round(price_discount / BGN_TO_EUR_RATE, 2)
 
     # --- Pipeline: clean → validate → load ---
     product_data = clean_product({
