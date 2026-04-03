@@ -307,9 +307,11 @@ def scrape_visible_cards(page, cursor, seen_ids: set) -> int:
     Пропуска вече обработени (по seen_ids).
     Връща броя нови успешно парснати продукти.
     """
-    cards = page.query_selector_all(
-        "div.product-grid-box, [data-gridbox-impression]"
-    )
+    cards = []
+    for selector in SELECTORS["product_card"]:
+        cards = page.query_selector_all(selector)
+        if cards:
+            break
 
     new_success = 0
     for card in cards:

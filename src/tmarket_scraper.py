@@ -110,6 +110,9 @@ SELECTORS = {
     ],
 }
 
+# Фиксиран курс BGN → EUR (официален курс за еврозоната)
+BGN_TO_EUR_RATE = 1.95583
+
 # Regex за числа от вида: 1,99 / 1.99 / 12.50 лв / 2,49€
 PRICE_PATTERN = re.compile(r"(\d+[.,]\d{2})")
 
@@ -256,6 +259,12 @@ def parse_product(product, category_name, cursor):
             )
         else:
             log.warning("No price found for '%s' (%s)", name, product_url)
+
+    # --- Конвертиране BGN → EUR (T-Market показва цени в лв) ---
+    if price_regular is not None:
+        price_regular = round(price_regular / BGN_TO_EUR_RATE, 2)
+    if price_discount is not None:
+        price_discount = round(price_discount / BGN_TO_EUR_RATE, 2)
 
     # --- Pipeline: clean → validate → load ---
     product_data = clean_product({
