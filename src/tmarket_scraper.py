@@ -185,11 +185,11 @@ def wait_for_loader(page):
             continue
 
 
-def wait_for_products(page) -> bool:
+def wait_for_products(page, timeout: int = 30000) -> bool:
     """Изчаква продуктовите карти. Връща False ако нищо не се зареди."""
     for selector in SELECTORS["product_card"]:
         try:
-            page.wait_for_selector(selector, timeout=15000)
+            page.wait_for_selector(selector, timeout=timeout)
             return True
         except Exception:
             continue
@@ -286,13 +286,28 @@ def scrape_category(context, cursor, conn, category_name, slug):
     accept_cookies(page)
 
     page_num = 1
+    MAX_RETRIES = 3
 
     while True:
-        if not wait_for_products(page):
+        # Retry с увеличаващ се timeout при неуспех
+        loaded = False
+        for attempt in range(1, MAX_RETRIES + 1):
+            if wait_for_products(page, timeout=30000 * attempt):
+                loaded = True
+                break
+            log.warning(
+                "Attempt %d/%d: no product cards on page %d for '%s'. Reloading…",
+                attempt, MAX_RETRIES, page_num, category_name,
+            )
+            if attempt < MAX_RETRIES:
+                page.reload(timeout=60000)
+                page.wait_for_timeout(3000)
+
+        if not loaded:
             log.error(
-                "No product cards found on page %d for '%s'. "
+                "No product cards found on page %d for '%s' after %d attempts. "
                 "Probably the HTML structure has changed.",
-                page_num, category_name,
+                page_num, category_name, MAX_RETRIES,
             )
             save_html_snapshot(page.content(), f"no_products_{slug}_p{page_num}")
             break
