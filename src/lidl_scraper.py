@@ -377,6 +377,11 @@ def extract_json_products(page) -> list[dict]:
                                      card.querySelector('a[href]');
                         data._href = link ? link.getAttribute('href') : null;
                         data._fulltitle = card.getAttribute('fulltitle') || null;
+                        data._stroke_price_text = (() => {
+                            const s = card.querySelector('.ods-price__stroke-price s') ||
+                                      card.querySelector('.ods-price__stroke-price');
+                            return s ? s.innerText : null;
+                        })();
                         results.push(data);
                     }
                 } catch(e) {}
@@ -406,12 +411,23 @@ def process_json_product(item: dict, cursor) -> bool:
     product_url = href if href.startswith("http") else BASE_URL + href
     product_url = product_url.split("#")[0]
 
-    # Цена от JSON (вече в EUR)
+    # Цена от JSON (вече в EUR) — това е текущата (евентуално промоционална) цена
     price = item.get("price")
-    price_regular = float(price) if price is not None else None
+    current_price_eur = float(price) if price is not None else None
 
-    # JSON-ът не съдържа отделно discount_price — тук е текущата цена
-    price_discount = None
+    # Зачеркната (стара) цена от DOM елемента
+    stroke_text = item.get("_stroke_price_text")
+    old_price_eur = parse_eur_from_stroke(stroke_text) if stroke_text else None
+
+    if old_price_eur and current_price_eur and old_price_eur > current_price_eur:
+        price_regular = old_price_eur
+        price_discount = current_price_eur
+    elif current_price_eur:
+        price_regular = current_price_eur
+        price_discount = None
+    else:
+        price_regular = None
+        price_discount = None
 
     # --- Pipeline: clean → validate → load ---
     product_data = clean_product({
