@@ -2,7 +2,7 @@ name: Weekly Price Scraping
 
 on:
   schedule:
-    - cron: '0 18 * * 1'   # Every Monday at 18:00 UTC (21:00 bulgarian time)
+    - cron: '10 07 * * 2'   # Every Monday at 18:00 UTC (21:00 bulgarian time)
   workflow_dispatch:
 
 jobs:
