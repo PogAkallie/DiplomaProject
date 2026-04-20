@@ -238,21 +238,60 @@ def extract_js_products(page) -> list[dict] | None:
 
 
 def process_js_product(item: dict, category_name: str, cursor) -> bool:
-    """
-    Обработва един продукт от cc_page_data.products[] през pipeline-а.
-    Връща True при успех.
-    """
     name = (item.get("name") or "").strip()
     url = (item.get("url") or "").strip()
     if not name or not url:
         return False
 
-    price_regular = item.get("price")
-    price_discount = item.get("discount_price")
-    currency = item.get("currency", "EUR")
+    # cc_page_data понякога дава "" вместо None за празни полета
+    raw_price = item.get("price")
+    raw_discount = item.get("discount_price")
+    if raw_discount in ("", None):
+        raw_discount = None
+    if raw_price in ("", None):
+        raw_price = None
 
-    # cc_page_data.category съдържа подкатегорията; използваме основната
-    # категория от CATEGORIES, а подкатегорията записваме ако я има
+    try:
+        price = float(raw_price) if raw_price is not None else None
+        discount = float(raw_discount) if raw_discount is not None else None
+    except (TypeError, ValueError):
+        log.warning("Cannot parse prices for %r: price=%r, discount=%r",
+                    name, raw_price, raw_discount)
+        return False
+
+    if price is None and discount is None:
+        return False
+
+    # ---------------------------------------------------------------
+    # КЛЮЧОВА ЛОГИКА:
+    # В T-Market за продукти продавани на бройка (шоколадчета, бутилки,
+    # кисели млека и др.), cc_page_data ползва `price` за цена за единица
+    # мярка (€/кг, €/л) и `discount_price` за реалната цена на продукта.
+    # Това НЕ Е промоция.
+    #
+    # Реалните промоции в BG супермаркети рядко са >40-50% отстъпка.
+    # Ако съотношението discount/regular е под 50%, почти сигурно е
+    # per-unit confusion, не промоция.
+    # ---------------------------------------------------------------
+    if price is not None and discount is not None:
+        ratio = discount / price if price > 0 else 0
+        if ratio < 0.5:
+            log.info(
+                "Product '%s': implausible discount %.0f%% — "
+                "treating discount_price (%s) as canonical price, "
+                "ignoring 'price' (%s, probably per-unit reference).",
+                name, ratio * 100, discount, price,
+            )
+            price_regular = discount
+            price_discount = None
+        else:
+            price_regular = price
+            price_discount = discount
+    else:
+        price_regular = price if price is not None else discount
+        price_discount = None
+
+    currency = item.get("currency", "EUR")
     js_category = (item.get("category") or "").strip()
     effective_category = js_category if js_category else category_name
 
