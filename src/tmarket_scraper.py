@@ -81,7 +81,9 @@ SELECTORS = {
 
     # Обикновена (пълна) цена без намаление (EUR от bgn2eur)
     "regular_price": [
-        "span.bgn2eur-primary-currency",
+        "span._product-price:not(._product-price-old) > span.bgn2eur-primary-currency",
+        "._product-price-current span.bgn2eur-primary-currency",
+        "span.price:not(.price-old):not(.price-per-unit) span.bgn2eur-primary-currency",
     ],
 
     # Бутон "приемам бисквитките"
@@ -672,12 +674,6 @@ def scrape_category(context, cursor, conn, category_name, slug):
 
     accept_cookies(page)
     page.wait_for_timeout(2000)
-
-    result = scrape_category_js(page, cursor, conn, category_name, slug)
-    if result is not None:
-        log.info("  [JS] Total for '%s': %d products", category_name, result)
-        page.close()
-        return
 
     # --- Ниво 2: DOM селектори ---
     # Страницата вече е заредена от Ниво 1, продължаваме директно

@@ -447,7 +447,7 @@ def process_json_product(item: dict, cursor) -> bool:
 
     if product_errors or price_errors:
         log.warning(
-            "Invalid JSON data for '%s' — skipped. Errors: product=%s | price=%s",
+            "Invalid JSON data for '%s' - skipped. Errors: product=%s | price=%s",
             name, product_errors or {}, price_errors or {},
         )
         return False
