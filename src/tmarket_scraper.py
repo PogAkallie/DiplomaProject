@@ -1,6 +1,5 @@
 from playwright.sync_api import sync_playwright
 import re
-import json
 import logging
 import time
 from datetime import datetime, timezone
@@ -209,189 +208,7 @@ def safe_goto(page, url: str, retries: int = MAX_PAGE_RETRIES) -> bool:
 
 
 # ===========================================================================
-# НИВО 1: Извличане на данни от вградения cc_page_data JS обект
-#
-# T-Market вгражда всички продукти на страницата в глобална JS променлива
-# cc_page_data.products[]. Тя съдържа name, price, discount_price, currency,
-# url, category, brand и др. Тези данни са за вътрешна аналитика и рядко
-# се променят при redesign — затова са най-надеждният източник.
-# ===========================================================================
-
-def extract_js_products(page) -> list[dict] | None:
-    """
-    Опитва да извлече продуктите от cc_page_data.products.
-    Връща списък от dict-ове или None ако JS обектът не съществува.
-    """
-    try:
-        data = page.evaluate("""() => {
-            if (typeof cc_page_data !== 'undefined' &&
-                cc_page_data.products &&
-                cc_page_data.products.length > 0) {
-                return cc_page_data.products;
-            }
-            return null;
-        }""")
-        return data
-    except Exception as e:
-        log.debug("cc_page_data not available: %s", e)
-        return None
-
-
-def process_js_product(item: dict, category_name: str, cursor) -> bool:
-    name = (item.get("name") or "").strip()
-    url = (item.get("url") or "").strip()
-    if not name or not url:
-        return False
-
-    # cc_page_data понякога дава "" вместо None за празни полета
-    raw_price = item.get("price")
-    raw_discount = item.get("discount_price")
-    if raw_discount in ("", None):
-        raw_discount = None
-    if raw_price in ("", None):
-        raw_price = None
-
-    try:
-        price = float(raw_price) if raw_price is not None else None
-        discount = float(raw_discount) if raw_discount is not None else None
-    except (TypeError, ValueError):
-        log.warning("Cannot parse prices for %r: price=%r, discount=%r",
-                    name, raw_price, raw_discount)
-        return False
-
-    if price is None and discount is None:
-        return False
-
-    # ---------------------------------------------------------------
-    # КЛЮЧОВА ЛОГИКА:
-    # В T-Market за продукти продавани на бройка (шоколадчета, бутилки,
-    # кисели млека и др.), cc_page_data ползва `price` за цена за единица
-    # мярка (€/кг, €/л) и `discount_price` за реалната цена на продукта.
-    # Това НЕ Е промоция.
-    #
-    # Реалните промоции в BG супермаркети рядко са >40-50% отстъпка.
-    # Ако съотношението discount/regular е под 50%, почти сигурно е
-    # per-unit confusion, не промоция.
-    # ---------------------------------------------------------------
-    if price is not None and discount is not None:
-        ratio = discount / price if price > 0 else 0
-        if ratio < 0.5:
-            log.info(
-                "Product '%s': implausible discount %.0f%% — "
-                "treating discount_price (%s) as canonical price, "
-                "ignoring 'price' (%s, probably per-unit reference).",
-                name, ratio * 100, discount, price,
-            )
-            price_regular = discount
-            price_discount = None
-        else:
-            price_regular = price
-            price_discount = discount
-    else:
-        price_regular = price if price is not None else discount
-        price_discount = None
-
-    currency = item.get("currency", "EUR")
-    js_category = (item.get("category") or "").strip()
-    effective_category = js_category if js_category else category_name
-
-    # --- Pipeline: clean → validate → load ---
-    product_data = clean_product({
-        "name":        name,
-        "category":    effective_category,
-        "product_url": url,
-        "source_site": SOURCE_SITE,
-    })
-    price_data = clean_price({
-        "price_regular":  price_regular,
-        "price_discount": price_discount,
-        "currency":       currency,
-    })
-
-    product_errors = validate_product(product_data)
-    price_errors = validate_price_history(price_data)
-
-    if product_errors or price_errors:
-        log.warning(
-            "Invalid JS data for '%s' — skipped. Errors: product=%s | price=%s",
-            name, product_errors or {}, price_errors or {},
-        )
-        return False
-
-    save_product_with_price(cursor, product_data, price_data)
-    return True
-
-
-def scrape_category_js(page, cursor, conn, category_name, slug) -> int | None:
-    """
-    НИВО 1: Извлича продукти от cc_page_data с URL-базирана пагинация.
-    Връща общия брой успешни продукти, или None ако cc_page_data не е наличен
-    (сигнал към caller-а да падне на Ниво 2).
-    """
-    page_num = 1
-    total_success = 0
-    prev_ids = set()
-
-    while True:
-        url = f"{BASE_URL}/category/{slug}"
-        if page_num > 1:
-            url += f"?page={page_num}"
-
-        rate_limit()
-        if not safe_goto(page, url):
-            log.error("Failed to load %s after retries.", url)
-            break
-
-        # Изчакваме JS-а да зареди cc_page_data
-        page.wait_for_timeout(2000)
-
-        js_products = extract_js_products(page)
-
-        if js_products is None:
-            if page_num == 1:
-                # cc_page_data изобщо не съществува → падаме на Ниво 2
-                log.warning(
-                    "cc_page_data not found for '%s' — falling back to DOM selectors.",
-                    category_name,
-                )
-                return None
-            else:
-                # Имали сме го на предишни страници, но сега го няма → край
-                break
-
-        if not js_products:
-            log.info("  Page %d: empty products array — end of category.", page_num)
-            break
-
-        # Проверка за дублиращи се продукти (край на пагинацията)
-        current_ids = {item.get("id") for item in js_products if item.get("id")}
-        if current_ids and current_ids == prev_ids:
-            log.info("  Page %d: same products as previous — end of category.", page_num)
-            break
-        prev_ids = current_ids
-
-        success = 0
-        for item in js_products:
-            try:
-                if process_js_product(item, category_name, cursor):
-                    success += 1
-            except Exception as e:
-                log.warning("Error processing JS product: %s", e)
-
-        conn.commit()
-        total_success += success
-        log.info(
-            "  [JS] Page %d: %d/%d products (commit)",
-            page_num, success, len(js_products),
-        )
-
-        page_num += 1
-
-    return total_success
-
-
-# ===========================================================================
-# НИВО 2: DOM-базирано извличане чрез CSS селектори (оригиналния подход)
+# НИВО 1: DOM-базирано извличане чрез CSS селектори (основен подход)
 # ===========================================================================
 
 # ---------------------------------------------------------------------------
@@ -436,7 +253,7 @@ def wait_for_products(page, timeout: int = 30000) -> bool:
 
 def parse_product_dom(product, category_name, cursor):
     """
-    НИВО 2: Извлича данни от един DOM продуктов елемент.
+    НИВО 1: Извлича данни от един DOM продуктов елемент.
     Връща True при успех, False при неуспех.
     """
     name_el = query_first(product, SELECTORS["product_name_link"])
@@ -510,9 +327,12 @@ def parse_product_dom(product, category_name, cursor):
 
 def scrape_category_dom(page, cursor, conn, category_name, slug) -> int | None:
     """
-    НИВО 2: Извлича продукти чрез CSS селектори и DOM парсване.
-    Връща броя успешни продукти, или None ако не може да намери нищо
-    (сигнал за Ниво 3).
+    НИВО 1: Извлича продукти чрез CSS селектори и DOM парсване.
+
+    Връща:
+      - брой успешни продукти (>0) при нормално извличане
+      - None при пълен провал (няма продуктови карти ИЛИ всички продукти
+        са се провалили на парсване/валидация) — сигнал за Ниво 2 (heuristic)
     """
     page_num = 1
     total_success = 0
@@ -594,15 +414,26 @@ def scrape_category_dom(page, cursor, conn, category_name, slug) -> int | None:
             log.error("Error during pagination: %s", e)
             break
 
+    # 0 успешно парснати продукти въпреки наличие на карти на страницата
+    # обикновено означава, че селекторите вътре в картата са остарели —
+    # връщаме None, за да активираме heuristic fallback-а в scrape_category.
+    if total_success == 0:
+        log.warning(
+            "DOM found cards but parsed 0 products for '%s' — "
+            "falling back to heuristic.",
+            category_name,
+        )
+        return None
+
     return total_success
 
 
 # ===========================================================================
-# НИВО 3: Heuristic (regex) извличане от суровия HTML
+# НИВО 2: Heuristic (regex) извличане от суровия HTML
 #
-# Последна мрежа: ако нито JS обектът, нито DOM селекторите работят,
-# сканираме HTML-а за повтарящи се шаблони: линкове към /product/…
-# с цена наблизо.
+# Последна мрежа: ако DOM селекторите не работят (напр. при значителна
+# промяна в HTML структурата), сканираме HTML-а за повтарящи се шаблони:
+# линкове към /product/… с цена наблизо.
 # ===========================================================================
 
 # Regex за извличане на продуктови линкове с имена
@@ -620,7 +451,7 @@ NEARBY_PRICE_PATTERN = re.compile(
 
 def scrape_category_heuristic(page, cursor, conn, category_name, slug) -> int:
     """
-    НИВО 3: Извлича продукти чрез regex анализ на суровия HTML.
+    НИВО 2: Извлича продукти чрез regex анализ на суровия HTML.
     Търси линкове към /product/… и цени в близост.
     """
     html = page.content()
@@ -690,43 +521,41 @@ def scrape_category_heuristic(page, cursor, conn, category_name, slug) -> int:
 
 
 # ===========================================================================
-# Оркестрация: опитва Ниво 1 → Ниво 2 → Ниво 3
+# Оркестрация: опитва Ниво 1 (DOM) → Ниво 2 (Heuristic)
 # ===========================================================================
 
 def scrape_category(context, cursor, conn, category_name, slug):
     """
-    Скрейпва една категория чрез тристепенна стратегия:
-      Ниво 1: cc_page_data JS обект (най-надеждно)
-      Ниво 2: CSS селектори върху DOM (класически подход)
-      Ниво 3: Regex heuristic върху суров HTML (последна мрежа)
+    Скрейпва една категория чрез двустепенна стратегия:
+      Ниво 1: CSS селектори върху DOM (основен подход)
+      Ниво 2: Regex heuristic върху суров HTML (последна мрежа)
+
+    Heuristic нивото се активира само ако DOM селекторите не намерят
+    нито един продукт — например при значителна промяна в HTML структурата.
     """
     log.info("Scraping: %s", category_name)
 
     page = context.new_page()
+    try:
+        rate_limit()
+        if not safe_goto(page, f"{BASE_URL}/category/{slug}"):
+            log.error("Cannot load category page for '%s'.", category_name)
+            return
 
-    # --- Ниво 1: JavaScript данни ---
-    rate_limit()
-    if not safe_goto(page, f"{BASE_URL}/category/{slug}"):
-        log.error("Cannot load category page for '%s'.", category_name)
+        accept_cookies(page)
+        page.wait_for_timeout(2000)
+
+        # --- Ниво 1: DOM селектори ---
+        result = scrape_category_dom(page, cursor, conn, category_name, slug)
+        if result is not None:
+            log.info("  [DOM] Total for '%s': %d products", category_name, result)
+            return
+
+        # --- Ниво 2: Heuristic ---
+        result = scrape_category_heuristic(page, cursor, conn, category_name, slug)
+        log.info("  [Heuristic] Total for '%s': %d products", category_name, result)
+    finally:
         page.close()
-        return
-
-    accept_cookies(page)
-    page.wait_for_timeout(2000)
-
-    # --- Ниво 2: DOM селектори ---
-    # Страницата вече е заредена от Ниво 1, продължаваме директно
-    result = scrape_category_dom(page, cursor, conn, category_name, slug)
-    if result is not None:
-        log.info("  [DOM] Total for '%s': %d products", category_name, result)
-        page.close()
-        return
-
-    # --- Ниво 3: Heuristic ---
-    result = scrape_category_heuristic(page, cursor, conn, category_name, slug)
-    log.info("  [Heuristic] Total for '%s': %d products", category_name, result)
-
-    page.close()
 
 
 # ---------------------------------------------------------------------------
