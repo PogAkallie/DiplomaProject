@@ -481,7 +481,20 @@ def scrape_via_json(page, cursor, conn) -> int | None:
 
     first_pass = True
 
+    # Защита срещу безкраен цикъл при infinite scroll: при ~10000 продукта
+    # на страница и scroll_step ~500px, 500 итерации са достатъчни за всякакъв
+    # реалистичен Lidl каталог.
+    MAX_ITERATIONS = 500
+    iterations = 0
+
     while current_pos < total_height:
+        iterations += 1
+        if iterations > MAX_ITERATIONS:
+            log.warning(
+                "[JSON] Reached max iterations (%d) — stopping scroll loop.",
+                MAX_ITERATIONS,
+            )
+            break
         items = extract_json_products(page)
 
         if first_pass and not items:

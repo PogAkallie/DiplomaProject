@@ -298,6 +298,22 @@ def parse_product_dom(product, category_name, cursor):
         else:
             log.warning("No price found for '%s' (%s)", name, product_url)
 
+    # --- Sanity check: per-unit price confusion ---
+    # Per-unit цени (напр. цена/брой при кутия от 30 бонбона) са обикновено
+    # < 10% от основната цена. Ако ratio-то е екстремно малко, най-вероятно
+    # сме извлекли per-unit вместо основна цена — пропускаме за безопасност.
+    if (price_regular and price_regular > 0
+            and price_discount is not None
+            and price_discount / price_regular < 0.10):
+        log.warning(
+            "Suspicious price ratio for '%s': regular=%.2f discount=%.2f "
+            "(%.1f%%) — likely per-unit price confusion. Skipped.",
+            name, price_regular, price_discount,
+            100 * price_discount / price_regular,
+        )
+        save_html_snapshot(product.inner_html(), "suspicious_price_ratio")
+        return False
+
     # --- Pipeline: clean → validate → load ---
     product_data = clean_product({
         "name":        name,

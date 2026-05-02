@@ -87,7 +87,8 @@ def insert_price_history(
         (product_id, today),
     )
     if cursor.fetchone():
-        log.debug("Price already recorded today for product_id=%d — skipped.", product_id)
+        # log.info за да е видимо при ръчно повторно стартиране в същия ден
+        log.info("Price already recorded today for product_id=%d — skipped.", product_id)
         return
 
     scraped_at = datetime.now(timezone.utc).isoformat()
