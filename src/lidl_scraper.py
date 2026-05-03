@@ -194,17 +194,20 @@ def parse_eur_from_stroke(stroke_text: str) -> float | None:
     """
     Извлича EUR цената от зачеркнат текст като "4.34 € (8.49 ЛВ.)".
     Взима числото непосредствено преди '€'.
+
+    Връща None ако € символ липсва — функцията гарантирано връща EUR
+    цена или нищо, никога BGN.
     """
     if not stroke_text:
         return None
 
-    # Опит 1: EUR стойност преди € знак
+    # EUR стойност преди € знак
     eur_match = re.search(r"(\d+[.,]\d{2})\s*€", stroke_text)
     if eur_match:
         return float(eur_match.group(1).replace(",", "."))
 
-    # Опит 2: fallback — взима първото число (без валута)
-    return parse_price(stroke_text)
+    # Без € знак — не може да гарантираме EUR, връщаме None
+    return None
 
 
 def save_html_snapshot(html: str, label: str) -> None:
@@ -429,6 +432,20 @@ def process_json_product(item: dict, cursor) -> bool:
         price_regular = None
         price_discount = None
 
+    # --- Sanity check: per-unit price confusion (defense in depth) ---
+    # Per-unit цени са обикновено < 10% от основната цена. Ако ratio-то е
+    # екстремно малко, най-вероятно сме извлекли per-unit цена — пропускаме.
+    if (price_regular and price_regular > 0
+            and price_discount is not None
+            and price_discount / price_regular < 0.10):
+        log.warning(
+            "Suspicious price ratio for '%s': regular=%.2f discount=%.2f "
+            "(%.1f%%) — likely per-unit price confusion. Skipped.",
+            name, price_regular, price_discount,
+            100 * price_discount / price_regular,
+        )
+        return False
+
     # --- Pipeline: clean → validate → load ---
     product_data = clean_product({
         "name":        name,
@@ -545,6 +562,15 @@ def scrape_via_json(page, cursor, conn) -> int | None:
     if new > 0:
         conn.commit()
     success_count += new
+
+    # Картите са били намерени, но всички продукти са се провалили на
+    # парсване/валидация — връщаме None, за да активираме DOM fallback-а
+    # в scrape_lidl (паритет с scroll_and_scrape и tmarket scrape_category_dom).
+    if success_count == 0:
+        log.warning(
+            "[JSON] Found cards but parsed 0 products — falling back to DOM."
+        )
+        return None
 
     return success_count
 
@@ -771,6 +797,19 @@ def parse_product_dom(card, cursor) -> bool:
                 price_regular = float(prices[0].replace(",", "."))
             else:
                 log.warning("Price not found for '%s' (%s)", name, product_url)
+
+    # --- Sanity check: per-unit price confusion (defense in depth) ---
+    if (price_regular and price_regular > 0
+            and price_discount is not None
+            and price_discount / price_regular < 0.10):
+        log.warning(
+            "Suspicious price ratio for '%s': regular=%.2f discount=%.2f "
+            "(%.1f%%) — likely per-unit price confusion. Skipped.",
+            name, price_regular, price_discount,
+            100 * price_discount / price_regular,
+        )
+        save_html_snapshot(card.inner_html(), "suspicious_price_ratio_lidl")
+        return False
 
     # --- Pipeline: clean → validate → load ---
     product_data = clean_product({
