@@ -66,12 +66,17 @@ def insert_price_history(
     price_regular: float | None,
     price_discount: float | None,
     currency: str = "EUR",
+    extraction_level: str = "dom",
 ) -> None:
     """
     Добавя запис в price_history.
 
     scraped_at се генерира тук — в UTC — за да е консистентно
     независимо от часовата зона на машината.
+
+    extraction_level пази произхода на записа ('json' / 'dom' /
+    'heuristic'), за да може анализът да третира отделно данни от
+    по-ненадеждни нива на извличане.
 
     Ако вече има запис за същия продукт на същата дата — пропуска се,
     за да се избегнат дубликати при повторно пускане.
@@ -96,14 +101,16 @@ def insert_price_history(
     cursor.execute(
         """
         INSERT INTO price_history
-            (product_id, price_regular, price_discount, currency, scraped_at)
-        VALUES (?, ?, ?, ?, ?)
+            (product_id, price_regular, price_discount, currency,
+             extraction_level, scraped_at)
+        VALUES (?, ?, ?, ?, ?, ?)
         """,
-        (product_id, price_regular, price_discount, currency, scraped_at),
+        (product_id, price_regular, price_discount, currency,
+         extraction_level, scraped_at),
     )
     log.debug(
-        "Price saved: product_id=%d, regular=%s, discount=%s, currency=%s",
-        product_id, price_regular, price_discount, currency,
+        "Price saved: product_id=%d, regular=%s, discount=%s, currency=%s, level=%s",
+        product_id, price_regular, price_discount, currency, extraction_level,
     )
 
 
@@ -115,6 +122,7 @@ def save_product_with_price(
     cursor: sqlite3.Cursor,
     product_data: dict,
     price_data: dict,
+    extraction_level: str = "dom",
 ) -> int:
     """
     Записва продукт и цена в БД в една операция.
@@ -123,10 +131,15 @@ def save_product_with_price(
       product_data: {"name", "category", "product_url", "source_site"}
       price_data:   {"price_regular", "price_discount", "currency"}
 
+    extraction_level отбелязва от кое ниво на извличане идва записът
+    ('json' / 'dom' / 'heuristic') — data provenance за анализа.
+
     Връща product_id.
 
     Пример за употреба в скрейпър:
-        product_id = save_product_with_price(cursor, product_data, price_data)
+        product_id = save_product_with_price(
+            cursor, product_data, price_data, extraction_level="dom"
+        )
     """
     product_id = get_or_create_product(
         cursor,
@@ -138,10 +151,11 @@ def save_product_with_price(
 
     insert_price_history(
         cursor,
-        product_id     = product_id,
-        price_regular  = price_data.get("price_regular"),
-        price_discount = price_data.get("price_discount"),
-        currency       = price_data.get("currency") or "EUR",
+        product_id       = product_id,
+        price_regular    = price_data.get("price_regular"),
+        price_discount   = price_data.get("price_discount"),
+        currency         = price_data.get("currency") or "EUR",
+        extraction_level = extraction_level,
     )
 
     return product_id

@@ -124,7 +124,9 @@ def _normalize_currency(value) -> str | None:
     """
     if value is None:
         return None
-    key = str(value).strip().lower()
+    # rstrip(".") премахва крайни точки ("лв." → "лв", "ЛВ." → "лв"),
+    # иначе ключът не съвпада с таблицата и валутата остава неразпозната.
+    key = str(value).strip().lower().rstrip(".")
     return _CURRENCY_MAP.get(key, str(value).strip().upper() or None)
 
 

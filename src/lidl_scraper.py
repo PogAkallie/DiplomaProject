@@ -5,10 +5,16 @@ lidl_scraper.py
 Сайтът е динамичен (зарежда продуктите чрез JS) и може да има
 "Зареди още" бутон или безкрайно скролване.
 
-Тристепенна стратегия за извличане:
+Двустепенна стратегия за извличане:
   Ниво 1: data-gridbox-impression JSON атрибути (структурирани данни)
   Ниво 2: CSS селектори върху DOM (класически подход)
-  Ниво 3: Regex heuristic върху суров HTML (последна мрежа)
+
+Умишлено НЯМА heuristic (regex) ниво: Lidl виртуализира DOM-а, така че
+суровият HTML съдържа само малък прозорец от картите, а позиционното
+съпоставяне линк↔цена не различава редовна от промоционална цена.
+Частични или сгрешени данни биха изкривили времевите редове — при
+пълен провал е по-безопасно да не се запише нищо (запазва се snapshot
+за диагностика).
 
 Ред на pipeline-а:
     scraper  →  cleaner  →  validator  →  loader  →  БД
@@ -344,12 +350,17 @@ def _get_product_id(card) -> str | None:
     if qa:
         return qa
 
-    # Fallback: href
+    # Fallback: href — БЕЗ динамичния #searchTracking фрагмент,
+    # иначе една и съща карта получава различен ID при всяко обхождане
+    # и дедупликацията по seen_ids се проваля.
     link = card.query_selector("a.odsc-tile__link")
     if link:
-        return link.get_attribute("href")
+        href = link.get_attribute("href")
+        if href:
+            return href.split("#")[0]
 
-    return None
+    # Последен fallback: пълният продуктов URL (вече нормализиран)
+    return get_product_url(card, BASE_URL)
 
 
 # ===========================================================================
@@ -469,8 +480,32 @@ def process_json_product(item: dict, cursor) -> bool:
         )
         return False
 
-    save_product_with_price(cursor, product_data, price_data)
+    save_product_with_price(cursor, product_data, price_data,
+                            extraction_level="json")
     return True
+
+
+def _process_new_json_items(items: list[dict], seen_ids: set[str], cursor) -> int:
+    """
+    Обработва само невиждани досега JSON продукти и връща броя нови успешни.
+
+    Ключ за дедупликация: id от JSON, а при липса — продуктовият URL
+    без # фрагмента. Без този fallback продукти без id се обработват
+    наново при всяка скрол-итерация и надуват брояча.
+    """
+    new = 0
+    for item in items:
+        pid = str(item.get("id") or "") or (item.get("_href") or "").split("#")[0]
+        if pid:
+            if pid in seen_ids:
+                continue
+            seen_ids.add(pid)
+        try:
+            if process_json_product(item, cursor):
+                new += 1
+        except Exception as e:
+            log.warning("Error processing JSON product: %s", e)
+    return new
 
 
 def scrape_via_json(page, cursor, conn) -> int | None:
@@ -519,18 +554,7 @@ def scrape_via_json(page, cursor, conn) -> int | None:
             return None
         first_pass = False
 
-        new = 0
-        for item in items:
-            pid = str(item.get("id", ""))
-            if pid and pid in seen_ids:
-                continue
-            if pid:
-                seen_ids.add(pid)
-            try:
-                if process_json_product(item, cursor):
-                    new += 1
-            except Exception as e:
-                log.warning("Error processing JSON product: %s", e)
+        new = _process_new_json_items(items, seen_ids, cursor)
 
         if new > 0:
             success_count += new
@@ -547,18 +571,7 @@ def scrape_via_json(page, cursor, conn) -> int | None:
 
     # Финално парсване на дъното
     items = extract_json_products(page)
-    new = 0
-    for item in items:
-        pid = str(item.get("id", ""))
-        if pid and pid in seen_ids:
-            continue
-        if pid:
-            seen_ids.add(pid)
-        try:
-            if process_json_product(item, cursor):
-                new += 1
-        except Exception as e:
-            log.warning("Error processing JSON product: %s", e)
+    new = _process_new_json_items(items, seen_ids, cursor)
     if new > 0:
         conn.commit()
     success_count += new
@@ -834,89 +847,13 @@ def parse_product_dom(card, cursor) -> bool:
         )
         return False
 
-    save_product_with_price(cursor, product_data, price_data)
+    save_product_with_price(cursor, product_data, price_data,
+                            extraction_level="dom")
     return True
 
 
 # ===========================================================================
-# НИВО 3: Heuristic (regex) извличане от суровия HTML
-# ===========================================================================
-
-# Regex за Lidl продуктови линкове
-PRODUCT_LINK_PATTERN = re.compile(
-    r'<a[^>]+href="(/p/[^"]+)"[^>]*>([^<]+)</a>',
-    re.IGNORECASE,
-)
-
-NEARBY_PRICE_PATTERN = re.compile(
-    r'(\d{1,4}[.,]\d{2})\s*(?:€|EUR)',
-    re.IGNORECASE,
-)
-
-
-def scrape_heuristic(page, cursor, conn) -> int:
-    """
-    НИВО 3: Извлича продукти чрез regex анализ на суровия HTML.
-    """
-    html = page.content()
-    links = PRODUCT_LINK_PATTERN.findall(html)
-
-    if not links:
-        log.error("[Heuristic] No product links found in HTML. All levels failed.")
-        save_html_snapshot(html, "heuristic_fail_lidl")
-        return 0
-
-    log.info("[Heuristic] Found %d product links", len(links))
-
-    success = 0
-    seen_urls = set()
-
-    for href, raw_name in links:
-        product_url = BASE_URL + href.split("#")[0]
-        if product_url in seen_urls:
-            continue
-        seen_urls.add(product_url)
-
-        name = raw_name.strip()
-        if not name or len(name) < 2:
-            continue
-
-        # Търсим най-близката EUR цена
-        link_pos = html.find(href)
-        price_regular = None
-        if link_pos >= 0:
-            nearby_html = html[link_pos:link_pos + 500]
-            price_match = NEARBY_PRICE_PATTERN.search(nearby_html)
-            if price_match:
-                price_regular = float(price_match.group(1).replace(",", "."))
-
-        product_data = clean_product({
-            "name":        name,
-            "category":    CATEGORY_NAME,
-            "product_url": product_url,
-            "source_site": SOURCE_SITE,
-        })
-        price_data = clean_price({
-            "price_regular":  price_regular,
-            "price_discount": None,
-            "currency":       "EUR",
-        })
-
-        product_errors = validate_product(product_data)
-        price_errors = validate_price_history(price_data)
-        if product_errors or price_errors:
-            continue
-
-        save_product_with_price(cursor, product_data, price_data)
-        success += 1
-
-    conn.commit()
-    log.info("[Heuristic] Successfully processed: %d / %d", success, len(seen_urls))
-    return success
-
-
-# ===========================================================================
-# Оркестрация: опитва Ниво 1 → Ниво 2 → Ниво 3
+# Оркестрация: опитва Ниво 1 → Ниво 2
 # ===========================================================================
 
 def scrape_lidl():
@@ -1015,10 +952,16 @@ def scrape_lidl():
                     log.info("[DOM] Total: %d products", result)
                     return
 
-                # --- Ниво 3: Heuristic ---
-                log.info("Trying Level 3: Heuristic extraction...")
-                result = scrape_heuristic(page, cursor, conn)
-                log.info("[Heuristic] Total: %d products", result)
+                # И двете нива се провалиха — НЕ записваме нищо в БД.
+                # Heuristic извличане е премахнато умишлено: при Lidl то би
+                # вкарало частични/сгрешени данни (виртуализиран DOM,
+                # позиционно съпоставяне на цени), което е по-вредно за
+                # анализа от липсващ запис. Запазваме snapshot за диагностика.
+                log.error(
+                    "All extraction levels failed for Lidl — no data saved. "
+                    "Snapshot stored for diagnostics."
+                )
+                save_html_snapshot(page.content(), "all_levels_failed_lidl")
 
             except Exception as e:
                 log.exception("Fatal error: %s", e)

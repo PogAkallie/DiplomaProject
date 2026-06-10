@@ -337,7 +337,8 @@ def parse_product_dom(product, category_name, cursor):
         )
         return False
 
-    save_product_with_price(cursor, product_data, price_data)
+    save_product_with_price(cursor, product_data, price_data,
+                            extraction_level="dom")
     return True
 
 
@@ -452,15 +453,29 @@ def scrape_category_dom(page, cursor, conn, category_name, slug) -> int | None:
 # линкове към /product/… с цена наблизо.
 # ===========================================================================
 
-# Regex за извличане на продуктови линкове с имена
+# Regex за извличане на продуктови линкове с имена.
+# (.*?) + re.DOTALL вместо ([^<]+): реалните сайтове почти винаги влагат
+# <span>/<div> в линка, а [^<]+ спира на първия '<' и не намира нищо.
 PRODUCT_LINK_PATTERN = re.compile(
-    r'<a[^>]+href="(/product/[^"]+)"[^>]*>([^<]+)</a>',
-    re.IGNORECASE,
+    r'<a[^>]+href="(/product/[^"]+)"[^>]*>(.*?)</a>',
+    re.IGNORECASE | re.DOTALL,
 )
 
-# Regex за цени в EUR формат близо до продукт
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _strip_tags(text: str) -> str:
+    """Премахва HTML тагове и колапсира интервалите — за имена от heuristic."""
+    return re.sub(r"\s+", " ", _TAG_RE.sub(" ", text)).strip()
+
+
+# Regex за цени близо до продукт — САМО EUR.
+# Премахнато е 'лв': при двойното обозначаване (до 08.2026 г.) левовата
+# стойност стои до евровата и regex-ът можеше да я улови и запише като
+# EUR — тиха ~2x грешка в данните. По-добре никаква цена (валидаторът
+# отхвърля записа), отколкото сгрешена.
 NEARBY_PRICE_PATTERN = re.compile(
-    r'(\d{1,4}[.,]\d{2})\s*(?:€|EUR|лв)',
+    r'(\d{1,4}[.,]\d{2})\s*(?:€|EUR)',
     re.IGNORECASE,
 )
 
@@ -496,8 +511,9 @@ def scrape_category_heuristic(page, cursor, conn, category_name, slug) -> int:
             continue
         seen_urls.add(product_url)
 
-        name = raw_name.strip()
-        if not name or len(name) < 2:
+        name = _strip_tags(raw_name)
+        # < 2: празно/боклук; > 200: уловен е цял HTML блок, не име
+        if not name or len(name) < 2 or len(name) > 200:
             continue
 
         # Търсим най-близката цена след линка в HTML-а
@@ -528,7 +544,8 @@ def scrape_category_heuristic(page, cursor, conn, category_name, slug) -> int:
         if product_errors or price_errors:
             continue
 
-        save_product_with_price(cursor, product_data, price_data)
+        save_product_with_price(cursor, product_data, price_data,
+                                extraction_level="heuristic")
         success += 1
 
     conn.commit()

@@ -30,6 +30,10 @@ def create_tables():
     """)
 
     # Таблица с ценова история
+    # extraction_level пази произхода на записа (data provenance):
+    #   tmarket: 'dom' / 'heuristic';  lidl: 'json' / 'dom'
+    # Позволява анализът да изключи или претегли отделно записи от
+    # по-ненадеждни нива на извличане.
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS price_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -37,10 +41,31 @@ def create_tables():
         price_regular REAL,
         price_discount REAL,
         currency TEXT NOT NULL DEFAULT 'EUR',
+        extraction_level TEXT NOT NULL DEFAULT 'dom',
         scraped_at TEXT NOT NULL,
         FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE
     );
     """)
+
+    # --- Миграция за вече съществуваща база без extraction_level ---
+    # CREATE TABLE IF NOT EXISTS не променя стара таблица, затова
+    # проверяваме колоните и добавяме липсващата с ALTER TABLE.
+    cursor.execute("PRAGMA table_info(price_history);")
+    columns = {row[1] for row in cursor.fetchall()}
+    if "extraction_level" not in columns:
+        cursor.execute("""
+            ALTER TABLE price_history
+            ADD COLUMN extraction_level TEXT NOT NULL DEFAULT 'dom';
+        """)
+        # Натрупаните Lidl записи са дошли от JSON нивото (heuristic
+        # никога не е сработвало) — коригираме ги еднократно.
+        cursor.execute("""
+            UPDATE price_history
+            SET extraction_level = 'json'
+            WHERE product_id IN (
+                SELECT id FROM products WHERE source_site = 'lidl'
+            );
+        """)
 
     # Индекси за по-бързи анализи
     cursor.execute("""

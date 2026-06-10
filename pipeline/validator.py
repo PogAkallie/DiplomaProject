@@ -26,7 +26,10 @@ def _is_valid_url(url: str) -> bool:
 
 
 def _is_non_negative_number(value) -> bool:
-    """Проверява дали стойността е число >= 0."""
+    """Проверява дали стойността е число >= 0. Bool не е валидна цена."""
+    # bool е подклас на int — float(True) == 1.0 би минало проверката.
+    if isinstance(value, bool):
+        return False
     try:
         return float(value) >= 0
     except (TypeError, ValueError):
