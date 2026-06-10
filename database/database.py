@@ -83,6 +83,32 @@ def create_tables():
         ON price_history(scraped_at);
     """)
 
+    # --- Уникален индекс: един ценови запис на продукт на календарен ден ---
+    # Превръща дедупликацията от кодова проверка в гаранция на ниво схема:
+    # базата физически отказва втори запис за същия продукт в същия ден,
+    # независимо откъде идва INSERT-ът. loader.py разчита на него
+    # чрез INSERT OR IGNORE.
+    cursor.execute("""
+        SELECT 1 FROM sqlite_master
+        WHERE type = 'index' AND name = 'idx_price_unique_day';
+    """)
+    if not cursor.fetchone():
+        # Еднократно защитно почистване: CREATE UNIQUE INDEX се проваля,
+        # ако съществуващите данни нарушават уникалността. Пази се
+        # най-ранният запис за деня. При чиста база не трие нищо.
+        cursor.execute("""
+            DELETE FROM price_history
+            WHERE id NOT IN (
+                SELECT MIN(id)
+                FROM price_history
+                GROUP BY product_id, date(scraped_at)
+            );
+        """)
+        cursor.execute("""
+            CREATE UNIQUE INDEX idx_price_unique_day
+            ON price_history(product_id, date(scraped_at));
+        """)
+
     conn.commit()
     conn.close()
 

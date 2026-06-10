@@ -181,7 +181,10 @@ def safe_goto(page, url: str, retries: int = MAX_PAGE_RETRIES) -> bool:
     """
     for attempt in range(1, retries + 1):
         try:
-            response = page.goto(url, timeout=60000)
+            # domcontentloaded: не чакаме всички ресурси (картинки, скриптове),
+            # а само DOM-а — продуктите се изчакват отделно с wait_for_products.
+            # Паритет с lidl_scraper; default "load" причиняваше излишни timeout-и.
+            response = page.goto(url, wait_until="domcontentloaded", timeout=60000)
             if response and response.status >= 400:
                 log.warning(
                     "HTTP %d for %s (attempt %d/%d)",

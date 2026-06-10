@@ -5,6 +5,13 @@ on:
     - cron: '00 03 * * 1'   # Every Monday at 03:00 UTC (06:00 bulgarian time)
   workflow_dispatch:
 
+# Никога два run-а едновременно: ръчен (workflow_dispatch) и планиран
+# (cron) биха писали в products.db паралелно и биха се сблъскали при
+# commit/push. Вторият run изчаква първия да приключи.
+concurrency:
+  group: price-scraping
+  cancel-in-progress: false
+
 jobs:
   scrape:
     runs-on: self-hosted

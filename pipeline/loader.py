@@ -79,28 +79,16 @@ def insert_price_history(
     по-ненадеждни нива на извличане.
 
     Ако вече има запис за същия продукт на същата дата — пропуска се,
-    за да се избегнат дубликати при повторно пускане.
+    за да се избегнат дубликати при повторно пускане. Дедупликацията
+    се налага от уникалния индекс idx_price_unique_day в схемата
+    (product_id + календарен ден); INSERT OR IGNORE я задейства с една
+    заявка вместо отделни SELECT и INSERT.
     """
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-
-    cursor.execute(
-        """
-        SELECT 1 FROM price_history
-        WHERE product_id = ? AND scraped_at LIKE ? || '%'
-        LIMIT 1
-        """,
-        (product_id, today),
-    )
-    if cursor.fetchone():
-        # log.info за да е видимо при ръчно повторно стартиране в същия ден
-        log.info("Price already recorded today for product_id=%d — skipped.", product_id)
-        return
-
     scraped_at = datetime.now(timezone.utc).isoformat()
 
     cursor.execute(
         """
-        INSERT INTO price_history
+        INSERT OR IGNORE INTO price_history
             (product_id, price_regular, price_discount, currency,
              extraction_level, scraped_at)
         VALUES (?, ?, ?, ?, ?, ?)
@@ -108,6 +96,13 @@ def insert_price_history(
         (product_id, price_regular, price_discount, currency,
          extraction_level, scraped_at),
     )
+
+    if cursor.rowcount == 0:
+        # Уникалният индекс е отхвърлил записа — вече има цена за днес.
+        # log.info за да е видимо при ръчно повторно стартиране в същия ден.
+        log.info("Price already recorded today for product_id=%d — skipped.", product_id)
+        return
+
     log.debug(
         "Price saved: product_id=%d, regular=%s, discount=%s, currency=%s, level=%s",
         product_id, price_regular, price_discount, currency, extraction_level,

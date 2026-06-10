@@ -81,7 +81,7 @@ def validate_product(data: dict) -> dict:
     # --- category (незадължително, но ако е подадено — не трябва да е само whitespace) ---
     category = data.get("category")
     if category is not None and not str(category).strip():
-        errors["category"] = "Required field 'category' is missing or empty."
+        errors["category"] = "Field 'category' is provided but empty."
 
     return errors
 
