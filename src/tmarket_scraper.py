@@ -128,6 +128,19 @@ def query_first(element, selector_list):
             continue
     return None
 
+def get_product_url(product) -> str | None:
+    """
+    Извлича продуктовия URL от картата - ключ за дедупликация в рамките
+    на едно пускане. Използва същия източник като parse_product_dom
+    (href на линка с името), за да съвпада с product_url в базата.
+    """
+    name_el = query_first(product, SELECTORS["product_name_link"])
+    if not name_el:
+        return None
+    href = name_el.get_attribute("href")
+    if not href:
+        return None
+    return urljoin(BASE_URL, href)
 
 def parse_price(price_text: str | None) -> float | None:
     """
@@ -357,6 +370,7 @@ def scrape_category_dom(page, cursor, conn, category_name, slug) -> int | None:
     page_num = 1
     total_success = 0
     found_any_products = False
+    seen_ids: set[str] = set()
 
     while True:
         # Retry с увеличаващ се timeout при неуспех
@@ -394,10 +408,20 @@ def scrape_category_dom(page, cursor, conn, category_name, slug) -> int | None:
             if products:
                 break
 
-        log.info("  [DOM] Page %d: %d products", page_num, len(products))
+        log.info("  [DOM] Page %d: %d cards on page", page_num, len(products))
 
         success_count = 0
+        skipped_seen = 0
         for product in products:
+            # Пропускаме карти, вече видени в това пускане (повтарящ се блок),
+            # за да не ги парсваме и пробваме за вмъкване многократно.
+            product_url = get_product_url(product)
+            if product_url and product_url in seen_ids:
+                skipped_seen += 1
+                continue
+            if product_url:
+                seen_ids.add(product_url)
+
             try:
                 if parse_product_dom(product, category_name, cursor):
                     success_count += 1
@@ -406,7 +430,11 @@ def scrape_category_dom(page, cursor, conn, category_name, slug) -> int | None:
 
         conn.commit()
         total_success += success_count
-        log.info("  Successfully processed: %d / %d (commit)", success_count, len(products))
+        new_cards = len(products) - skipped_seen
+        log.info(
+            "  Page %d: %d new cards, %d saved, %d repeated-on-page skipped (commit)",
+            page_num, new_cards, success_count, skipped_seen,
+        )
 
         # Пагинация
         next_button = query_first(page, SELECTORS["next_page"])
