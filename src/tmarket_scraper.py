@@ -66,23 +66,30 @@ SELECTORS = {
         "a[href*='/product/']",
     ],
 
-    # Стара (зачеркната) цена при намаление (EUR от bgn2eur)
+    # Цената се извлича от текста на контейнера чрез parse_eur (числото
+    # преди първия знак €), за да работи и за двете структури на T-Market:
+    #   - с намаление: <span class="_product-price-compare"> + <del class="_product-price-old">
+    #     (вътре bgn2eur-primary/secondary спанове)
+    #   - без намаление: <span class="price">2,67 € / 5,22 лв.</span>
+
+    # Стара (зачеркната) цена при намаление — целият <del> контейнер
     "old_price": [
-        "del._product-price-old span.bgn2eur-primary-currency",
-        "del.price-old span.bgn2eur-primary-currency",
+        "del._product-price-old",
+        "._product-price-old",
+        "del.price-old",
     ],
 
-    # Намалена цена (EUR от bgn2eur)
+    # Намалена (текуща) цена при намаление — compare контейнерът
     "discount_price": [
-        "span._product-price-compare span.bgn2eur-primary-currency",
-        ".price-discount span.bgn2eur-primary-currency",
+        "._product-price-compare",
+        ".price-discount",
     ],
 
-    # Обикновена (пълна) цена без намаление (EUR от bgn2eur)
-    "regular_price": [
-        "span._product-price:not(._product-price-old) > span.bgn2eur-primary-currency",
-        "._product-price-current span.bgn2eur-primary-currency",
-        "span.price:not(.price-old):not(.price-per-unit) span.bgn2eur-primary-currency",
+    # Цена без намаление — вътрешният ценови контейнер (единствена цена)
+    "price_inner": [
+        "._product-price:not(.has-discount) ._product-price-inner",
+        "._product-price-inner",
+        "._product-price",
     ],
 
     # Бутон "приемам бисквитките"
@@ -110,7 +117,7 @@ SELECTORS = {
 }
 
 # Regex за числа от вида: 1,99 / 1.99 / 12.50 лв / 2,49€
-PRICE_PATTERN = re.compile(r"(\d+[.,]\d{2})")
+#PRICE_PATTERN = re.compile(r"(\d+[.,]\d{2})")
 
 
 # ---------------------------------------------------------------------------
@@ -142,7 +149,7 @@ def get_product_url(product) -> str | None:
         return None
     return urljoin(BASE_URL, href)
 
-def parse_price(price_text: str | None) -> float | None:
+'''def parse_price(price_text: str | None) -> float | None:
     """
     Извлича цена от текст. Поддържа:
       - "1,99" / "1.99"
@@ -170,8 +177,23 @@ def parse_price(price_text: str | None) -> float | None:
             pass
 
     log.warning("Unable to parse price from: %r", price_text)
-    return None
+    return None'''
 
+def parse_eur(text: str | None) -> float | None:
+    """
+    Извлича стойността в EUR от ценови текст. EUR е числото непосредствено
+    преди първия знак '€'. Работи и за двете структури на T-Market:
+      "1,99 €"               → 1.99   (bgn2eur-primary-currency)
+      "2,67 € / 5,22 лв."    → 2.67   (нова плоска структура span.price)
+      " 2,46 € 4,81 лв. "    → 2.46   (зачеркнат/compare контейнер)
+    Връща None ако няма €, така че никога не улавя левова стойност по грешка.
+    """
+    if not text:
+        return None
+    m = re.search(r"(\d+[.,]\d{2})\s*€", text)
+    if m:
+        return float(m.group(1).replace(",", "."))
+    return None
 
 def save_html_snapshot(html: str, label: str) -> None:
     """Записва HTML snapshot за по-лесна диагностика при структурни промени."""
@@ -288,31 +310,34 @@ def parse_product_dom(product, category_name, cursor):
 
     product_url = urljoin(BASE_URL, href)
 
-    # --- Ценова логика ---
+    # --- Ценова логика (EUR-only) ---
+    # T-Market показва EUR и BGN заедно; винаги четем само EUR (числото преди
+    # първия €). Продукт с намаление има <del class="_product-price-old"> (стара
+    # = редовна цена) и <span class="_product-price-compare"> (намалена). Иначе
+    # има единствена цена във вътрешния контейнер.
     old_price_el = query_first(product, SELECTORS["old_price"])
     discount_price_el = query_first(product, SELECTORS["discount_price"])
 
     if old_price_el and discount_price_el:
-        price_regular = parse_price(old_price_el.inner_text())
-        price_discount = parse_price(discount_price_el.inner_text())
+        price_regular = parse_eur(old_price_el.inner_text())
+        price_discount = parse_eur(discount_price_el.inner_text())
     else:
-        regular_price_el = query_first(product, SELECTORS["regular_price"])
-        price_regular = parse_price(
-            regular_price_el.inner_text() if regular_price_el else None
-        )
+        price_el = query_first(product, SELECTORS["price_inner"])
+        price_regular = parse_eur(price_el.inner_text() if price_el else None)
         price_discount = None
 
     if price_regular is None:
-        # Последен опит — regex върху целия текст на картата
+        # Последна мрежа — само EUR (число преди €) върху целия текст на
+        # картата. Никога не улавя левова стойност, дори при двойно обозначаване.
         full_text = product.inner_text()
-        prices = PRICE_PATTERN.findall(full_text)
-        if prices:
-            price_regular = float(prices[0].replace(",", "."))
+        m = re.search(r"(\d+[.,]\d{2})\s*€", full_text)
+        if m:
+            price_regular = float(m.group(1).replace(",", "."))
             log.info(
-                "Price for '%s' found using regex fallback: %s", name, price_regular
+                "Price for '%s' found using EUR regex fallback: %s", name, price_regular
             )
         else:
-            log.warning("No price found for '%s' (%s)", name, product_url)
+            log.warning("No EUR price found for '%s' (%s)", name, product_url)
 
     # --- Sanity check: per-unit price confusion ---
     # Per-unit цени (напр. цена/брой при кутия от 30 бонбона) са обикновено
