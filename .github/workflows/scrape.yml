@@ -35,7 +35,8 @@ jobs:
         
 
       - name: Run scrapers
-        run: python main.py
+        #run: python main.py
+        run: python main.py lidl
 
       - name: Upload debug artifacts
         if: always()
