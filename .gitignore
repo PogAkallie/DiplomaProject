@@ -28,7 +28,7 @@ data/raw/
 
 # --- Локални експерименти и диагностика ---
 EBAG/
-analysis/output/
+analysis/
 archived/
 .vs/
 .claude/
