@@ -3,6 +3,7 @@ import logging
 
 from src.tmarket_scraper import scrape_tmarket
 from src.lidl_scraper import scrape_lidl
+from src.ebag_scraper import scrape_ebag
 
 log = logging.getLogger(__name__)
 
@@ -15,6 +16,10 @@ def run_tmarket():
 def run_lidl():
     log.info("=== Starting: Lidl scraper ===")
     scrape_lidl()
+
+def run_ebag():
+    log.info("=== Starting: eBag scraper ===")
+    scrape_ebag()
 
 
 if __name__ == "__main__":
@@ -43,6 +48,13 @@ if __name__ == "__main__":
         except Exception as e:
             log.exception("Lidl scraper failed: %s", e)
             failed.append("lidl")
+
+    if not args or "ebag" in args:
+        try:
+            run_ebag()
+        except Exception as e:
+            log.exception("eBag scraper failed: %s", e)
+            failed.append("ebag")
 
     if failed:
         log.error("Failed scrapers: %s", ", ".join(failed))
