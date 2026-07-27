@@ -1,12 +1,11 @@
 """
 loader.py
-Отговаря за всички операции с БД — създаване на таблици, четене и запис.
+Отговаря за всички операции с БД - създаване на таблици, четене и запис.
 
 Ред на pipeline-а:
-    scraper  →  cleaner  →  validator  →  loader  →  БД
+    scraper  ->  cleaner  ->  validator  ->  loader  ->  БД
 
 Получава само вече почистени и валидирани данни.
-Никога не почиства, не валидира и не трансформира данни сам.
 """
 
 import sqlite3
@@ -16,10 +15,7 @@ from datetime import datetime, timezone
 
 log = logging.getLogger(__name__)
 
-
-# ---------------------------------------------------------------------------
 # Запис на продукт
-# ---------------------------------------------------------------------------
 
 def get_or_create_product(
     cursor: sqlite3.Cursor,
@@ -28,11 +24,9 @@ def get_or_create_product(
     product_url: str,
     source_site: str,
 ) -> int:
-    """
-    Връща id на продукта ако вече съществува, иначе го създава.
 
-    Очаква почистени и валидирани стойности.
-    """
+#Връща id на продукта ако вече съществува, иначе го създава.
+
     cursor.execute(
         "SELECT id, name, category FROM products WHERE product_url = ? AND source_site = ?",
         (product_url, source_site),
@@ -56,9 +50,7 @@ def get_or_create_product(
     return cursor.lastrowid
 
 
-# ---------------------------------------------------------------------------
 # Запис на ценова история
-# ---------------------------------------------------------------------------
 
 def insert_price_history(
     cursor: sqlite3.Cursor,
@@ -71,18 +63,15 @@ def insert_price_history(
     """
     Добавя запис в price_history.
 
-    scraped_at се генерира тук — в UTC — за да е консистентно
-    независимо от часовата зона на машината.
+    scraped_at се генерира тук в UTC 
 
-    extraction_level пази произхода на записа ('json' / 'dom' /
-    'heuristic'), за да може анализът да третира отделно данни от
-    по-ненадеждни нива на извличане.
+    extraction_level пази произхода на записа ('json'/'dom'/'heuristic'/'api')
 
-    Ако вече има запис за същия продукт на същата дата — пропуска се,
-    за да се избегнат дубликати при повторно пускане. Дедупликацията
+    Ако вече има запис за същия продукт на същата дата се пропуска,
+    за да се избегнат дубликати. Дедупликацията
     се налага от уникалния индекс idx_price_unique_day в схемата
-    (product_id + календарен ден); INSERT OR IGNORE я задейства с една
-    заявка вместо отделни SELECT и INSERT.
+    (product_id + календарен ден) 
+    INSERT OR IGNORE я задейства
     """
     scraped_at = datetime.now(timezone.utc).isoformat()
 
@@ -98,8 +87,8 @@ def insert_price_history(
     )
 
     if cursor.rowcount == 0:
-        # Уникалният индекс е отхвърлил записа — вече има цена за днес.
-        # log.info за да е видимо при ръчно повторно стартиране в същия ден.
+        # Уникалният индекс е отхвърлил записа - вече има цена за днес.
+        # log.info за да го имаме описано.
         log.info("Price already recorded today for product_id=%d — skipped.", product_id)
         return
 
@@ -109,9 +98,7 @@ def insert_price_history(
     )
 
 
-# ---------------------------------------------------------------------------
-# Главна функция за запис — използва се от скрейпърите
-# ---------------------------------------------------------------------------
+# Главна функция за запис
 
 def save_product_with_price(
     cursor: sqlite3.Cursor,
@@ -119,23 +106,9 @@ def save_product_with_price(
     price_data: dict,
     extraction_level: str = "dom",
 ) -> int:
-    """
-    Записва продукт и цена в БД в една операция.
+  
+    #Записва продукт и цена в БД
 
-    Очаква вече почистени и валидирани dicts:
-      product_data: {"name", "category", "product_url", "source_site"}
-      price_data:   {"price_regular", "price_discount", "currency"}
-
-    extraction_level отбелязва от кое ниво на извличане идва записът
-    ('json' / 'dom' / 'heuristic') — data provenance за анализа.
-
-    Връща product_id.
-
-    Пример за употреба в скрейпър:
-        product_id = save_product_with_price(
-            cursor, product_data, price_data, extraction_level="dom"
-        )
-    """
     product_id = get_or_create_product(
         cursor,
         name        = product_data["name"],

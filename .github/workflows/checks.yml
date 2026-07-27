@@ -1,0 +1,56 @@
+name: Analysis Checks
+
+# Контролните скриптове на аналитичния слой се изпълняват при всяка
+# промяна на кода му. Работи върху стандартна GitHub машина и не
+# докосва самостоятелно поддържания изпълнителен агент, който остава
+# зает единствено със седмичното събиране на данни. Филтърът по
+# пътища гарантира, че седмичният автоматичен запис на products.db
+# не стартира проверките излишно.
+
+on:
+  push:
+    paths:
+      - 'analysis/**'
+      - 'database/**'
+      - '.github/workflows/checks.yml'
+  workflow_dispatch:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install analysis dependencies
+        run: pip install -r requirements-analysis.txt
+
+      - name: Run check_data_access
+        run: python analysis/check_data_access.py
+
+      - name: Run check_transform
+        run: python analysis/check_transform.py
+
+      - name: Run check_balanced_panel
+        run: python analysis/check_balanced_panel.py
+
+      - name: Run check_charts
+        run: python analysis/check_charts.py
+
+      - name: Run check_index
+        run: python analysis/check_index.py
+
+      - name: Run check_diffusion
+        run: python analysis/check_diffusion.py
+
+      - name: Run check_promo_intensity
+        run: python analysis/check_promo_intensity.py
+
+      - name: Run check_assortment
+        run: python analysis/check_assortment.py

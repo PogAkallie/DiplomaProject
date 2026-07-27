@@ -2,58 +2,46 @@
 ebag_scraper.py
 Скрейпър за https://www.ebag.bg/
 
-Архитектурен контекст (различен от T-Market и Lidl):
-eBag е едностранично приложение (SPA) — първоначалният HTML документ,
-който сървърът връща, е празна обвивка (<div id="store-root">) без
+eBag е едностранично приложение (SPA) - първоначалният HTML документ е празна обвивка (<div id="store-root">) без
 никакви продукти. Цялото съдържание се изгражда в браузъра от
 JavaScript, който тегли данните от вътрешния JSON интерфейс на сайта:
 
     GET /categories/json
-        → {"categories": [...], "category_relationships": [...]}
+        -> {"categories": [...], "category_relationships": [...]}
           пълното дърво от категории (id, parent_id, name, url_slug,
           index, is_visible_in_menu, is_in_pharmacy)
 
     GET /categories/{id}/products/json?page=N
-        → {"count": ..., "next": ..., "previous": ..., "results": [...]}
+        -> {"count": ..., "next": ..., "previous": ..., "results": [...]}
           странирани продукти; всеки продукт носи готови ценови полета:
           price_eur (редовна цена в евро), current_price_eur (актуална,
-          при промоция — намалената), is_promo, name, url_slug, id
+          при промоция - намалената), is_promo, name, url_slug, id
 
-Затова тук НЕ се обхожда DOM — вместо да възпроизвеждаме визуалния
-слой (крехки CSS класове, бутони "Още от ..."), възпроизвеждаме
-поточната линия за данни на самото приложение. Заявките се изпълняват
+Заявките се изпълняват
 чрез fetch() ВЪТРЕ в отворената от Playwright страница: така те
 споделят сесията, бисквитките и мрежовия отпечатък на истинския
 браузър и минават през Cloudflare по същия начин като заявките на
-реален потребител (сайтът е зад Cloudflare, както и T-Market).
+реален потребител (сайтът е зад Cloudflare).
 
 Ключови проектни решения:
-  1. Динамично откриване на категориите — конфигурира се САМО списък
+  1. Динамично откриване на категориите - конфигурира се САМО списък
      от най-горните 9 категории (по id). Всички подкатегории се
      извличат от /categories/json при всяко изпълнение, така че нови
      или преименувани подкатегории се отразяват автоматично.
-  2. Обхождат се "листовите възли за листване" — категории без видими
+  2. Обхождат се "листовите възли за листване" - категории без видими
      в менюто деца. Това повтаря собствената логика на приложението:
      то показва продуктов списък точно за такива възли. Продукт,
      срещнат в повече от една категория, се записва еднократно
      (дедупликация по product id в рамките на изпълнението).
-  3. Никакви евристики върху цените — стойностите идват структурирани
-     от източника. При липса на очаквано поле продуктът се пропуска с
-     предупреждение (ненадеждни данни са по-вредни от липсващи).
-  4. Явно сигнализиране на провал — при неуспех на дървото от
+  3. Явно сигнализиране на провал - при неуспех на дървото от
      категории или при нулев резултат функцията хвърля RuntimeError,
      така че main.py да завърши с код 1 и GitHub Actions да маркира
-     изпълнението като неуспешно (урокът от T-Market: тихото
-     изчерпване на опити крие загуба на данни).
-  5. Запис (commit) след всяка категория — частичен успех се запазва
+     изпълнението като неуспешно.
+  4. Запис (commit) след всяка категория - частичен успех се запазва
      дори ако изпълнението бъде прекъснато по-късно.
 
-Бележка за региона: анонимната сесия получава подразбиращ се регион
-на наличност (availability_region_id). Всички изпълнения са анонимни,
-затова редът от цени е вътрешно консистентен във времето.
-
 Ред на pipeline-а:
-    scraper  →  cleaner  →  validator  →  loader  →  БД
+    scraper  ->  cleaner  ->  validator  ->  loader  ->  БД
 """
 
 from playwright.sync_api import sync_playwright
@@ -69,17 +57,11 @@ from pipeline.validator import validate_product, validate_price_history
 from pipeline.loader import save_product_with_price
 from database.database import get_connection, create_tables
 
-# ---------------------------------------------------------------------------
 # Конфигурация
-# ---------------------------------------------------------------------------
 
 BASE_URL = "https://www.ebag.bg"
 SOURCE_SITE = "ebag"
 
-# Най-горните категории, които наблюдаваме. Стойността е очакваното
-# име — използва се само за журнала; действителното име винаги се
-# чете от /categories/json. Подкатегориите НЕ се конфигурират тук —
-# откриват се динамично при всяко изпълнение.
 ROOT_CATEGORIES = {
     3:    "Плодове и зеленчуци",
     490:  "Месо и риба",
@@ -92,14 +74,9 @@ ROOT_CATEGORIES = {
     7:    "Напитки",
 }
 
-# Директория за snapshot-и при неочаквани отговори (споделена с
-# другите скрейпъри — качва се като debug artifact от workflow-а)
 SNAPSHOT_DIR = Path("html_snapshots")
 
-# Rate limiting — минимална пауза между заявки (секунди).
-# JSON заявката е значително по-евтина за сървъра от зареждане на цяла
-# страница (без изображения, стилове и скриптове), затова паузата е
-# по-кратка от тази при обхождане на HTML страници.
+# Rate limiting - минимална пауза между заявки (секунди).
 REQUEST_DELAY = 1.0
 
 # Retry конфигурация
@@ -113,19 +90,15 @@ FETCH_TIMEOUT_MS = 30000
 MAX_PAGES_PER_CATEGORY = 200
 
 # Праг за допустим дял неуспешни категории. Над него изпълнението се
-# счита за провалено (вероятна структурна промяна в API-то), под него —
+# счита за провалено (вероятна структурна промяна в API-то), под него
 # за частичен успех (временни грешки по мрежата).
 MAX_FAILED_CATEGORY_RATIO = 0.5
 
 log = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Селектори — използват се единствено за банера с бисквитки.
-# Продуктите НЕ се извличат от DOM, затова други селектори няма.
-# eBag използва Cookiebot; първо се търси бутонът "само необходими"
-# (минимален отпечатък — без маркетингови бисквитки), после общият
+# Селектори, които се използват единствено за банера с бисквитки.
+# eBag използва Cookiebot; първо се търси бутонът "само необходими", после общият
 # бутон за приемане като резервен вариант.
-# ---------------------------------------------------------------------------
 
 COOKIE_SELECTORS = [
     "#CybotCookiebotDialogBodyButtonDecline",
@@ -134,11 +107,6 @@ COOKIE_SELECTORS = [
     "button#onetrust-accept-btn-handler",
     "button[id*='accept']",
 ]
-
-
-# ---------------------------------------------------------------------------
-# Помощни функции
-# ---------------------------------------------------------------------------
 
 def rate_limit():
     """Пауза между заявки, за да не натоварваме сървъра."""
@@ -149,7 +117,6 @@ def to_float(value) -> float | None:
     """
     Строго преобразуване към float. API-то връща цените като низове
     с десетична точка ("5.85"); всичко друго се отхвърля с None.
-    Никакви евристики — при неочакван формат стойността се губи явно.
     """
     if value is None:
         return None
@@ -181,7 +148,7 @@ def save_json_snapshot(payload, label: str) -> None:
 
 def safe_goto(page, url: str, retries: int = MAX_RETRIES) -> bool:
     """
-    Навигира до URL с retry логика при HTTP грешки (403, 429, 503 и т.н.).
+    Навигира до URL с retry логика при HTTP грешки (403, 429, 503...).
     Връща True при успех, False ако всички опити се провалят.
     """
     for attempt in range(1, retries + 1):
@@ -211,7 +178,7 @@ def safe_goto(page, url: str, retries: int = MAX_RETRIES) -> bool:
 
 
 def handle_cookie_banner(page) -> None:
-    """Затваря банера с бисквитките, ако се появи (без да е критично)."""
+    """Затваря банера с бисквитките, ако се появи."""
     for selector in COOKIE_SELECTORS:
         try:
             page.wait_for_selector(selector, timeout=4000)
@@ -224,16 +191,7 @@ def handle_cookie_banner(page) -> None:
     log.info("Cookie banner not found or already handled.")
 
 
-# ---------------------------------------------------------------------------
-# Достъп до JSON интерфейса ПРЕЗ страницата
-#
-# fetch() се изпълнява в контекста на отворената страница, а не от
-# Python процеса: така заявката носи бисквитките, Referer и мрежовия
-# отпечатък на реалния браузър — същото поведение като на приложението
-# на eBag, което Cloudflare вече е пропуснал. GET заявките на самото
-# приложение са обикновен fetch със credentials: "same-origin" (без
-# специални заглавки) — възпроизвеждаме точно това.
-# ---------------------------------------------------------------------------
+# Достъп до JSON интерфейса през страницата
 
 _FETCH_JS = """
 async (args) => {
@@ -263,9 +221,9 @@ def fetch_json(page, url: str, retries: int = MAX_RETRIES) -> dict | list | None
     Връща разкодирания JSON или None след изчерпване на опитите.
 
     Обработка на грешки:
-      - 429 (rate limit)      → прогресивно по-дълго изчакване
-      - 5xx (сървърна грешка) → кратко изчакване и повторен опит
-      - друг код / не-JSON    → snapshot за диагностика и повторен опит
+      - 429 (rate limit)      -> прогресивно по-дълго изчакване
+      - 5xx (сървърна грешка) -> кратко изчакване и повторен опит
+      - друг код / не-JSON    -> snapshot за диагностика и повторен опит
     """
     for attempt in range(1, retries + 1):
         rate_limit()
@@ -290,15 +248,14 @@ def fetch_json(page, url: str, retries: int = MAX_RETRIES) -> dict | list | None
             elif status in (500, 502, 503, 504):
                 time.sleep(REQUEST_DELAY * attempt * 2)
             else:
-                # 403 и подобни — вероятно Cloudflare предизвикателство;
-                # кратка пауза и повторен опит, без да блокираме дълго.
+                # 403 и подобни
                 time.sleep(REQUEST_DELAY * attempt)
             continue
 
         try:
             return json.loads(body)
         except json.JSONDecodeError:
-            # 200, но тялото не е JSON — най-вероятно страница-препятствие.
+            # 200, но тялото не е JSON - най-вероятно страница-препятствие.
             log.warning("Non-JSON body (HTTP %s) for %s (attempt %d/%d)",
                         status, url, attempt, retries)
             save_json_snapshot(body[:200000], "ebag_non_json_response")
@@ -307,25 +264,23 @@ def fetch_json(page, url: str, retries: int = MAX_RETRIES) -> dict | list | None
     return None
 
 
-# ---------------------------------------------------------------------------
 # Дърво от категории
 #
 # /categories/json връща плосък списък; йерархията се възстановява по
 # parent_id (първичното разположение на всяка категория). Полето
 # category_relationships описва само вторични (дублирани) разположения
-# в менюто и умишлено се игнорира — иначе едни и същи продукти биха се
+# в менюто и умишлено се игнорира - иначе едни и същи продукти биха се
 # обхождали многократно.
-# ---------------------------------------------------------------------------
 
 def build_category_tree(payload: dict) -> tuple[dict, dict]:
     """
     Изгражда индекси на дървото от отговора на /categories/json.
 
     Връща:
-      by_id    — {category_id: category_dict}
-      children — {parent_id: [category_dict, ...]} сортирани по index
+      by_id    - {category_id: category_dict}
+      children - {parent_id: [category_dict, ...]} сортирани по index
 
-    Хвърля ValueError при неочаквана структура — това е фатално:
+    Хвърля ValueError при неочаквана структура:
     без дървото не може да се определи какво да се обхожда.
     """
     if not isinstance(payload, dict) or "categories" not in payload:
@@ -408,11 +363,6 @@ def collect_listing_nodes(root_id: int, by_id: dict, children: dict) -> list:
     walk(root, [])
     return result
 
-
-# ---------------------------------------------------------------------------
-# Странирано изтегляне на продуктите за една категория
-# ---------------------------------------------------------------------------
-
 def fetch_category_products(page, category_id: int) -> list | None:
     """
     Изтегля всички страници с продукти за дадена категория.
@@ -422,7 +372,7 @@ def fetch_category_products(page, category_id: int) -> list | None:
     Следващата страница се определя от параметъра page в полето next.
 
     Връща списък от продуктови обекти, или None при провал
-    (мрежова грешка или неочаквана структура) — извикващият решава
+    (мрежова грешка или неочаквана структура) - извикващият решава
     как да отчете неуспеха.
     """
     products: list = []
@@ -432,7 +382,7 @@ def fetch_category_products(page, category_id: int) -> list | None:
     while page_number is not None:
         if fetched_pages >= MAX_PAGES_PER_CATEGORY:
             log.warning(
-                "Category %d exceeded %d pages — stopping (possible "
+                "Category %d exceeded %d pages - stopping (possible "
                 "pagination loop).", category_id, MAX_PAGES_PER_CATEGORY,
             )
             break
@@ -462,7 +412,7 @@ def fetch_category_products(page, category_id: int) -> list | None:
             except (TypeError, ValueError):
                 log.warning("Cannot parse next page from %r — stopping.", next_url)
             else:
-                # Номерата трябва строго да нарастват — иначе сървърът
+                # Номерата трябва строго да нарастват - иначе сървърът
                 # ни връща в кръг и обхождането се прекратява явно.
                 if next_page <= page_number:
                     log.warning(
@@ -475,23 +425,21 @@ def fetch_category_products(page, category_id: int) -> list | None:
     return products
 
 
-# ---------------------------------------------------------------------------
 # Обработка на един продукт през pipeline-а
-# ---------------------------------------------------------------------------
 
 def process_api_product(item: dict, category_label: str, cursor) -> bool:
     """
     Преобразува продуктов обект от API-то към схемата на проекта и го
-    прекарва през cleaner → validator → loader. Връща True при успех.
+    прекарва през cleaner -> validator -> loader. Връща True при успех.
 
     Съответствие на ценовите полета:
-      price_eur         → price_regular   (редовна цена в евро)
-      current_price_eur → price_discount  (само когато е строго
-                                           по-ниска от редовната —
+      price_eur         -> price_regular   (редовна цена в евро)
+      current_price_eur -> price_discount  (само когато е строго
+                                           по-ниска от редовната -
                                            т.е. активна промоция)
 
     Когато current_price_eur съвпада с price_eur, промоция няма и
-    price_discount остава NULL — същата семантика като при Lidl.
+    price_discount остава NULL - същата семантика като при Lidl.
     """
     if not isinstance(item, dict):
         return False
@@ -500,7 +448,7 @@ def process_api_product(item: dict, category_label: str, cursor) -> bool:
             or item.get("name_en") or "").strip()
     product_id = item.get("id")
     if not name or product_id is None:
-        log.warning("Product without name or id — skipped (id=%r).", product_id)
+        log.warning("Product without name or id - skipped (id=%r).", product_id)
         return False
 
     slug = (item.get("url_slug") or "").strip().strip("/")
@@ -514,21 +462,21 @@ def process_api_product(item: dict, category_label: str, cursor) -> bool:
     price_current = to_float(item.get("current_price_eur"))
 
     if price_regular is None and price_current is None:
-        log.warning("No EUR price for '%s' (id=%s) — skipped.", name, product_id)
+        log.warning("No EUR price for '%s' (id=%s) - skipped.", name, product_id)
         return False
 
     if price_regular is None:
-        # Липсва редовната цена — актуалната поема ролята ѝ, без да
+        # Липсва редовната цена - актуалната поема ролята ѝ, без да
         # твърдим, че има промоция (информацията липсва в източника).
         price_regular = price_current
         price_discount = None
     elif price_current is not None and price_current < price_regular:
         price_discount = price_current
     elif price_current is not None and price_current > price_regular:
-        # Актуалната цена е по-висока от обявената редовна — записваме
+        # Актуалната цена е по-висока от обявената редовна - записваме
         # това, което потребителят реално плаща, без промоция.
         log.warning(
-            "current_price_eur (%.2f) > price_eur (%.2f) for '%s' — "
+            "current_price_eur (%.2f) > price_eur (%.2f) for '%s' - "
             "using current as regular.", price_current, price_regular, name,
         )
         price_regular = price_current
@@ -536,12 +484,12 @@ def process_api_product(item: dict, category_label: str, cursor) -> bool:
     else:
         price_discount = None
 
-    # Кръстосана проверка с флага на източника — само за журнала.
+    # Кръстосана проверка с флага на източника - само за журнала.
     if item.get("is_promo") and price_discount is None:
         log.debug("is_promo=True but no lower price for '%s' (id=%s).",
                   name, product_id)
 
-    # --- Pipeline: clean → validate → load ---
+    # Pipeline: clean -> validate -> load
     product_data = clean_product({
         "name":        name,
         "category":    category_label,
@@ -559,7 +507,7 @@ def process_api_product(item: dict, category_label: str, cursor) -> bool:
 
     if product_errors or price_errors:
         log.warning(
-            "Invalid data for '%s' (%s) — skipped. Errors: product=%s | price=%s",
+            "Invalid data for '%s' (%s) - skipped. Errors: product=%s | price=%s",
             name, product_url, product_errors or {}, price_errors or {},
         )
         return False
@@ -569,14 +517,12 @@ def process_api_product(item: dict, category_label: str, cursor) -> bool:
     return True
 
 
-# ===========================================================================
 # Оркестрация
-# ===========================================================================
 
 def scrape_ebag():
     """
-    Пълно изпълнение: сесия през Playwright → дърво от категории →
-    странирано изтегляне по категории → запис в БД.
+    Пълно изпълнение: сесия през Playwright -> дърво от категории ->
+    странирано изтегляне по категории -> запис в БД.
 
     Хвърля RuntimeError при фатален проблем (недостъпен сайт, счупена
     структура на API-то, нулев резултат или мнозинство провалени
@@ -622,16 +568,16 @@ def scrape_ebag():
             page = context.new_page()
 
             try:
-                # --- 1. Установяване на сесия (Cloudflare, бисквитки) ---
+                # 1. Установяване на сесия (Cloudflare, бисквитки)
                 log.info("Opening: %s", BASE_URL)
                 if not safe_goto(page, BASE_URL + "/"):
                     raise RuntimeError(
-                        "Cannot open eBag homepage — session not established."
+                        "Cannot open eBag homepage - session not established."
                     )
                 page.wait_for_timeout(3000)
                 handle_cookie_banner(page)
 
-                # --- 2. Дърво от категории (динамично откриване) ---
+                # 2. Дърво от категории (динамично откриване)
                 log.info("Fetching category tree…")
                 tree_payload = fetch_json(page, BASE_URL + "/categories/json")
                 if tree_payload is None:
@@ -643,7 +589,7 @@ def scrape_ebag():
                     raise RuntimeError(f"Category tree parse failed: {e}") from e
                 log.info("Category tree loaded: %d categories.", len(by_id))
 
-                # --- 3. Възли за обхождане под наблюдаваните категории ---
+                # 3. Възли за обхождане под наблюдаваните категории
                 listing_nodes: list = []
                 for root_id, expected_name in ROOT_CATEGORIES.items():
                     nodes = collect_listing_nodes(root_id, by_id, children)
@@ -666,13 +612,13 @@ def scrape_ebag():
 
                 if not listing_nodes:
                     raise RuntimeError(
-                        "No listing nodes found for any root category — "
+                        "No listing nodes found for any root category - "
                         "category tree structure has likely changed."
                     )
                 nodes_total = len(listing_nodes)
                 log.info("Total listing nodes to scrape: %d", nodes_total)
 
-                # --- 4. Обхождане: изтегляне → pipeline → commit ---
+                # --- 4. Обхождане: изтегляне -> pipeline -> commit ---
                 for position, (cat, chain) in enumerate(listing_nodes, start=1):
                     category_label = " / ".join(chain)
                     cid = cat["id"]
@@ -700,7 +646,7 @@ def scrape_ebag():
                     total_saved += new_saved
                     conn.commit()
                     log.info(
-                        "  [%d/%d] %s — products: %d, new saved: %d "
+                        "  [%d/%d] %s - products: %d, new saved: %d "
                         "(total: %d)",
                         position, len(listing_nodes), category_label,
                         len(products), new_saved, total_saved,
@@ -710,7 +656,7 @@ def scrape_ebag():
                 page.close()
                 browser.close()
 
-        # --- 5. Равносметка и явно сигнализиране на провал ---
+        # 5. Равносметка и явно сигнализиране на провал
         log.info(
             "eBag summary: saved=%d, seen=%d, failed categories=%d",
             total_saved, total_seen, len(failed_categories),
@@ -720,10 +666,10 @@ def scrape_ebag():
 
         if total_saved == 0:
             raise RuntimeError(
-                "eBag scraper saved 0 products — treating run as failed."
+                "eBag scraper saved 0 products - treating run as failed."
             )
 
-        # Мнозинство провалени категории → структурен проблем в API-то,
+        # Мнозинство провалени категории -> структурен проблем в API-то,
         # а не мрежов шум. Изпълнението се отчита като неуспешно, макар
         # частичните данни вече да са записани (commit след категория).
         node_failures = [
@@ -732,7 +678,7 @@ def scrape_ebag():
         if nodes_total and len(node_failures) / nodes_total > MAX_FAILED_CATEGORY_RATIO:
             raise RuntimeError(
                 f"eBag scraper: {len(node_failures)} of {nodes_total} "
-                "categories failed — likely structural change in the API."
+                "categories failed - likely structural change in the API."
             )
     finally:
         conn.close()

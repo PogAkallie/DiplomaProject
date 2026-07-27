@@ -2,22 +2,14 @@
 lidl_scraper.py
 Скрейпър за https://www.lidl.bg/c/khrani-i-napitki/s10068374
 
-Сайтът е динамичен (зарежда продуктите чрез JS) и може да има
-"Зареди още" бутон или безкрайно скролване.
+Сайтът е динамичен (зарежда продуктите чрез JS)
 
 Двустепенна стратегия за извличане:
   Ниво 1: data-gridbox-impression JSON атрибути (структурирани данни)
   Ниво 2: CSS селектори върху DOM (класически подход)
 
-Умишлено НЯМА heuristic (regex) ниво: Lidl виртуализира DOM-а, така че
-суровият HTML съдържа само малък прозорец от картите, а позиционното
-съпоставяне линк↔цена не различава редовна от промоционална цена.
-Частични или сгрешени данни биха изкривили времевите редове — при
-пълен провал е по-безопасно да не се запише нищо (запазва се snapshot
-за диагностика).
-
 Ред на pipeline-а:
-    scraper  →  cleaner  →  validator  →  loader  →  БД
+    scraper  ->  cleaner  ->  validator  ->  loader  ->  БД
 """
 
 from playwright.sync_api import sync_playwright
@@ -34,9 +26,7 @@ from pipeline.validator import validate_product, validate_price_history
 from pipeline.loader import save_product_with_price
 from database.database import get_connection, create_tables
 
-# ---------------------------------------------------------------------------
 # Конфигурация
-# ---------------------------------------------------------------------------
 
 BASE_URL = "https://www.lidl.bg"
 CATEGORY_URL = "https://www.lidl.bg/c/khrani-i-napitki/s10068374"
@@ -46,7 +36,7 @@ CATEGORY_NAME = "Храни и напитки"
 # Директория за HTML snapshot-и при непознати структури
 SNAPSHOT_DIR = Path("html_snapshots")
 
-# Rate limiting — минимална пауза между заявки (секунди)
+# Rate limiting - минимална пауза между заявки (секунди)
 REQUEST_DELAY = 2.0
 
 # Retry конфигурация
@@ -54,13 +44,10 @@ MAX_RETRIES = 3
 
 log = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
 # Конфигурация на селекторите — единственото място, което се редактира
 # при промяна на HTML структурата на сайта.
-#
-# Всяко поле е списък от селектори. Пробват се по ред — използва се
+# Всяко поле е списък от селектори. Пробват се по ред - използва се
 # първият, който върне резултат.
-# ---------------------------------------------------------------------------
 
 SELECTORS = {
     # Контейнер за един продукт
@@ -81,13 +68,13 @@ SELECTORS = {
         "a[href*='/p/']",
     ],
 
-    # Само текст на името (без линк) — fallback
+    # Само текст на името (без линк) - fallback
     "product_name_text": [
         ".product-grid-box__title",
         "[class*='product-grid-box__title']",
     ],
 
-    # Зачеркната (стара) цена — елемент <s> вътре в .ods-price__stroke-price
+    # Зачеркната (стара) цена - елемент <s> вътре в .ods-price__stroke-price
     # Съдържа текст като: "4.34 € (8.49 ЛВ.)"
     "old_price": [
         ".ods-price__stroke-price s",
@@ -95,9 +82,9 @@ SELECTORS = {
         "s[data-v-87bc7ea2]",
     ],
 
-    # Актуална цена — .ods-price__value
-    # ВНИМАНИЕ: Има два елемента — първият е в EUR (3.79€*),
-    # вторият е в BGN (7.41ЛВ.*). Ценовата логика ги различава.
+    # Актуална цена - .ods-price__value
+    # ВНИМАНИЕ: Има два елемента - първият е в EUR (3.79€*),
+    # вторият е в BGN (7.41ЛВ.*). Ценoвата логика ги различава.
     "current_price": [
         ".ods-price__value",
     ],
@@ -114,7 +101,7 @@ SELECTORS = {
         "#CybotCookiebotDialogBodyButtonAccept",
     ],
 
-    # Бутон "Зареди още" / "Покажи повече"
+    # Бутон "Зареди още"/"Покажи повече"
     # Реалната структура: <button class="s-load-more__button ...">
     "load_more": [
         "button.s-load-more__button",
@@ -127,11 +114,6 @@ SELECTORS = {
 
 # Regex за числа от вида: 1,99 / 1.99 / 12.50 лв / 2,49€
 PRICE_PATTERN = re.compile(r"(\d+[.,]\d{2})")
-
-
-# ---------------------------------------------------------------------------
-# Помощни функции
-# ---------------------------------------------------------------------------
 
 def query_first(element, selector_list):
     """Пробва селекторите по ред и връща първия намерен елемент или None."""
@@ -150,9 +132,8 @@ def parse_price(price_text: str | None) -> float | None:
     Извлича цена от текст. Поддържа:
       - "1,99" / "1.99"
       - "7.41ЛВ.*" / "3.79€*"
-      - "4.34 € (8.49 ЛВ.)" — зачеркната цена с EUR и BGN
+      - "4.34 € (8.49 ЛВ.)" - зачеркната цена с EUR и BGN
       - всякакви допълнителни символи около числото
-    Regex като последна мрежа — устойчив на промени в суфикси/префикси.
     """
     if not price_text:
         return None
@@ -172,7 +153,7 @@ def parse_price(price_text: str | None) -> float | None:
     )
 
     # Lidl понякога показва "1 99" (цяла и стотинки разделени с интервал)
-    # Нормализираме: "1 99" → "1.99"
+    # Нормализираме: "1 99" -> "1.99"
     spaced = re.match(r"^(\d+)\s+(\d{2})$", cleaned)
     if spaced:
         cleaned = f"{spaced.group(1)}.{spaced.group(2)}"
@@ -183,7 +164,7 @@ def parse_price(price_text: str | None) -> float | None:
     except ValueError:
         pass
 
-    # Fallback — regex върху оригиналния текст
+    # Fallback - regex върху оригиналния текст
     match = PRICE_PATTERN.search(price_text)
     if match:
         value = match.group(1).replace(",", ".")
@@ -201,8 +182,7 @@ def parse_eur_from_stroke(stroke_text: str) -> float | None:
     Извлича EUR цената от зачеркнат текст като "4.34 € (8.49 ЛВ.)".
     Взима числото непосредствено преди '€'.
 
-    Връща None ако € символ липсва — функцията гарантирано връща EUR
-    цена или нищо, никога BGN.
+    Връща None ако € символ липсва - функцията гарантирано връща EUR цена или нищо, никога BGN.
     """
     if not stroke_text:
         return None
@@ -212,7 +192,7 @@ def parse_eur_from_stroke(stroke_text: str) -> float | None:
     if eur_match:
         return float(eur_match.group(1).replace(",", "."))
 
-    # Без € знак — не може да гарантираме EUR, връщаме None
+    # Без € знак не може да гарантираме EUR, връщаме None
     return None
 
 
@@ -232,7 +212,7 @@ def rate_limit():
 
 def safe_goto(page, url: str, retries: int = MAX_RETRIES) -> bool:
     """
-    Навигира до URL с retry логика при HTTP грешки (403, 429, 503 и т.н.).
+    Навигира до URL с retry логика при HTTP грешки (403, 429, 503...).
     Връща True при успех, False ако всички опити се провалят.
     """
     for attempt in range(1, retries + 1):
@@ -260,10 +240,7 @@ def safe_goto(page, url: str, retries: int = MAX_RETRIES) -> bool:
                 time.sleep(REQUEST_DELAY * attempt)
     return False
 
-
-# ---------------------------------------------------------------------------
 # Взаимодействие с браузъра
-# ---------------------------------------------------------------------------
 
 def accept_cookies(page) -> None:
     """Опитва да приеме cookie банера ако се появи."""
@@ -293,7 +270,6 @@ def wait_for_products(page) -> bool:
 def load_all_products(page) -> int:
     """
     Зарежда всички продукти чрез клик на "Зареди още".
-    Връща броя кликове (не броя продукти — те се парсват отделно).
     """
     attempts = 0
     max_attempts = 50  # предпазен ограничител
@@ -315,12 +291,12 @@ def load_all_products(page) -> int:
                     page.wait_for_timeout(500)
                     load_more_btn.click()
                     page.wait_for_timeout(2500)
-                    log.info("  'Load more' — click %d", attempts)
+                    log.info("  'Load more' - click %d", attempts)
                     continue
                 except Exception as e:
                     log.warning("  Error clicking 'Load more': %s", e)
 
-        # Ако няма бутон — скролваме до дъното
+        # Ако няма бутон - скролваме до края
         prev_height = page.evaluate("document.body.scrollHeight")
         page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
         page.wait_for_timeout(2000)
@@ -350,7 +326,7 @@ def _get_product_id(card) -> str | None:
     if qa:
         return qa
 
-    # Fallback: href — БЕЗ динамичния #searchTracking фрагмент,
+    # Fallback: href - БЕЗ динамичния #searchTracking фрагмент,
     # иначе една и съща карта получава различен ID при всяко обхождане
     # и дедупликацията по seen_ids се проваля.
     link = card.query_selector("a.odsc-tile__link")
@@ -363,13 +339,9 @@ def _get_product_id(card) -> str | None:
     return get_product_url(card, BASE_URL)
 
 
-# ===========================================================================
 # НИВО 1: Извличане чрез data-gridbox-impression JSON атрибути
-#
 # Всеки продуктов елемент на Lidl има data-gridbox-impression атрибут,
-# който съдържа JSON с id, name, price и др. Тези данни се използват
-# за аналитика/tracking и са по-устойчиви от CSS класове при redesign.
-# ===========================================================================
+# който съдържа JSON с id, name, price...
 
 def extract_json_products(page) -> list[dict]:
     """
@@ -425,7 +397,7 @@ def process_json_product(item: dict, cursor) -> bool:
     product_url = href if href.startswith("http") else BASE_URL + href
     product_url = product_url.split("#")[0]
 
-    # Цена от JSON (вече в EUR) — това е текущата (евентуално промоционална) цена
+    # Цена от JSON (вече в EUR) - това е текущата (евентуално промоционална) цена
     price = item.get("price")
     current_price_eur = float(price) if price is not None else None
 
@@ -443,9 +415,9 @@ def process_json_product(item: dict, cursor) -> bool:
         price_regular = None
         price_discount = None
 
-    # --- Sanity check: per-unit price confusion (defense in depth) ---
+    # Sanity check: per-unit price confusion (defense in depth)
     # Per-unit цени са обикновено < 10% от основната цена. Ако ratio-то е
-    # екстремно малко, най-вероятно сме извлекли per-unit цена — пропускаме.
+    # екстремно малко, най-вероятно сме извлекли per-unit цена -> пропускаме
     if (price_regular and price_regular > 0
             and price_discount is not None
             and price_discount / price_regular < 0.10):
@@ -457,7 +429,7 @@ def process_json_product(item: dict, cursor) -> bool:
         )
         return False
 
-    # --- Pipeline: clean → validate → load ---
+    #  Pipeline: clean -> validate -> load
     product_data = clean_product({
         "name":        name,
         "category":    CATEGORY_NAME,
@@ -489,7 +461,7 @@ def _process_new_json_items(items: list[dict], seen_ids: set[str], cursor) -> in
     """
     Обработва само невиждани досега JSON продукти и връща броя нови успешни.
 
-    Ключ за дедупликация: id от JSON, а при липса — продуктовият URL
+    Ключ за дедупликация: id от JSON, а при липса - продуктовият URL
     без # фрагмента. Без този fallback продукти без id се обработват
     наново при всяка скрол-итерация и надуват брояча.
     """
@@ -543,14 +515,14 @@ def scrape_via_json(page, cursor, conn) -> int | None:
         iterations += 1
         if iterations > MAX_ITERATIONS:
             log.warning(
-                "[JSON] Reached max iterations (%d) — stopping scroll loop.",
+                "[JSON] Reached max iterations (%d) - stopping scroll loop.",
                 MAX_ITERATIONS,
             )
             break
         items = extract_json_products(page)
 
         if first_pass and not items:
-            log.warning("[JSON] No data-gridbox-impression attributes found — falling back.")
+            log.warning("[JSON] No data-gridbox-impression attributes found - falling back.")
             return None
         first_pass = False
 
@@ -560,7 +532,7 @@ def scrape_via_json(page, cursor, conn) -> int | None:
             success_count += new
             conn.commit()
             log.info(
-                "  [JSON] Position %d/%d — new: %d, total: %d (commit)",
+                "  [JSON] Position %d/%d - new: %d, total: %d (commit)",
                 current_pos, total_height, new, success_count,
             )
 
@@ -569,7 +541,7 @@ def scrape_via_json(page, cursor, conn) -> int | None:
         page.wait_for_timeout(800)
         total_height = page.evaluate("document.body.scrollHeight")
 
-    # Финално парсване на дъното
+    # Финално парсване на края
     items = extract_json_products(page)
     new = _process_new_json_items(items, seen_ids, cursor)
     if new > 0:
@@ -577,20 +549,18 @@ def scrape_via_json(page, cursor, conn) -> int | None:
     success_count += new
 
     # Картите са били намерени, но всички продукти са се провалили на
-    # парсване/валидация — връщаме None, за да активираме DOM fallback-а
+    # парсване/валидация - връщаме None, за да активираме DOM fallback-а
     # в scrape_lidl (паритет с scroll_and_scrape и tmarket scrape_category_dom).
     if success_count == 0:
         log.warning(
-            "[JSON] Found cards but parsed 0 products — falling back to DOM."
+            "[JSON] Found cards but parsed 0 products - falling back to DOM."
         )
         return None
 
     return success_count
 
 
-# ===========================================================================
 # НИВО 2: DOM-базирано извличане чрез CSS селектори
-# ===========================================================================
 
 def scrape_visible_cards(page, cursor, seen_ids: set) -> int:
     """
@@ -649,7 +619,7 @@ def scroll_and_scrape(page, cursor, conn) -> int | None:
         if new > 0:
             conn.commit()
             log.info(
-                "  [DOM] Position %d/%d — new: %d, total: %d (commit)",
+                "  [DOM] Position %d/%d - new: %d, total: %d (commit)",
                 current_pos, total_height, new, success_count,
             )
 
@@ -669,9 +639,7 @@ def scroll_and_scrape(page, cursor, conn) -> int | None:
     return success_count
 
 
-# ---------------------------------------------------------------------------
 # Парсване на продукт от DOM елемент
-# ---------------------------------------------------------------------------
 
 def get_product_url(card, base_url: str) -> str | None:
     # 1. Линк в name елемент
@@ -701,7 +669,7 @@ def get_product_url(card, base_url: str) -> str | None:
 
 def get_product_name(card) -> str | None:
     """Извлича името на продукта от картата."""
-    # 0. fulltitle атрибут — най-надежден за Lidl
+    # 0. fulltitle атрибут - най-надежден за Lidl
     fulltitle = card.get_attribute("fulltitle")
     if fulltitle and fulltitle.strip():
         return fulltitle.strip()
@@ -757,14 +725,14 @@ def parse_product_dom(card, cursor) -> bool:
         log.warning("Product '%s' has no URL — skipped.", name)
         return False
 
-    # --- Ценова логика ---
+    # Ценова логика
     # 1. Стара (зачеркната) цена в EUR
     old_price_el = query_first(card, SELECTORS["old_price"])
     old_price_eur = None
     if old_price_el:
         old_price_eur = parse_eur_from_stroke(old_price_el.inner_text())
 
-    # 2. Текуща цена — първият .ods-price__value без "ЛВ" е в EUR
+    # 2. Текуща цена - първият .ods-price__value без "ЛВ" е в EUR
     current_price_eur = None
     price_values = card.query_selector_all(".ods-price__value")
     for pv in price_values:
@@ -811,7 +779,7 @@ def parse_product_dom(card, cursor) -> bool:
             else:
                 log.warning("Price not found for '%s' (%s)", name, product_url)
 
-    # --- Sanity check: per-unit price confusion (defense in depth) ---
+    # Sanity check: per-unit price confusion (defense in depth)
     if (price_regular and price_regular > 0
             and price_discount is not None
             and price_discount / price_regular < 0.10):
@@ -824,7 +792,7 @@ def parse_product_dom(card, cursor) -> bool:
         save_html_snapshot(card.inner_html(), "suspicious_price_ratio_lidl")
         return False
 
-    # --- Pipeline: clean → validate → load ---
+    # Pipeline: clean -> validate -> load
     product_data = clean_product({
         "name":        name,
         "category":    CATEGORY_NAME,
@@ -842,7 +810,7 @@ def parse_product_dom(card, cursor) -> bool:
 
     if product_errors or price_errors:
         log.warning(
-            "Invalid data for '%s' (%s) — skipped. Errors: product=%s | price=%s",
+            "Invalid data for '%s' (%s) - skipped. Errors: product=%s | price=%s",
             name, product_url, product_errors or {}, price_errors or {},
         )
         return False
@@ -852,9 +820,7 @@ def parse_product_dom(card, cursor) -> bool:
     return True
 
 
-# ===========================================================================
-# Оркестрация: опитва Ниво 1 → Ниво 2
-# ===========================================================================
+# Оркестрация: опитва Ниво 1 -> Ниво 2
 
 def scrape_lidl():
     create_tables()
@@ -938,25 +904,21 @@ def scrape_lidl():
                 clicks = load_all_products(page)
                 log.info("Load more clicks: %d", clicks)
 
-                # --- Ниво 1: JSON атрибути ---
+                # Ниво 1: JSON атрибути
                 log.info("Trying Level 1: JSON extraction...")
                 result = scrape_via_json(page, cursor, conn)
                 if result is not None:
                     log.info("[JSON] Total: %d products", result)
                     return
 
-                # --- Ниво 2: DOM селектори ---
+                # Ниво 2: DOM селектори
                 log.info("Trying Level 2: DOM selectors...")
                 result = scroll_and_scrape(page, cursor, conn)
                 if result is not None:
                     log.info("[DOM] Total: %d products", result)
                     return
 
-                # И двете нива се провалиха — НЕ записваме нищо в БД.
-                # Heuristic извличане е премахнато умишлено: при Lidl то би
-                # вкарало частични/сгрешени данни (виртуализиран DOM,
-                # позиционно съпоставяне на цени), което е по-вредно за
-                # анализа от липсващ запис. Запазваме snapshot за диагностика.
+                # Ако и двете нива са се провалили НЕ записваме нищо в БД.
                 log.error(
                     "All extraction levels failed for Lidl — no data saved. "
                     "Snapshot stored for diagnostics."

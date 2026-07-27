@@ -26,22 +26,22 @@ data/raw/
 *.db
 !products.db
 
-# --- Локални експерименти и диагностика ---
 EBAG/
-analysis/
 archived/
 .vs/
 .claude/
+*.log
 scraper.log
 scraper_scheduler.log
 cc_page_data_debug.json
 tmarket_cards_*.html
 html_snapshots/
 
-# Еднократни/помощни скриптове
 merge_db.py
 check_db.py
 getHTML.py
 test_viz.py
 src/debug_cc_page_data.py
 check_ebag.py
+
+figures/

@@ -1,0 +1,42 @@
+ .github/workflows/checks.yml                       |  56 [32m++[m
+ .github/workflows/scrape.yml                       |   3 [31m-[m
+ .gitignore                                         |   8 [32m+[m[31m-[m
+ analysis/__init__.py                               |   0
+ analysis/candidate_products.py                     |  77 [32m+++[m
+ analysis/charts.py                                 | 403 [32m++++++++++++++[m
+ analysis/check_assortment.py                       | 166 [32m++++++[m
+ analysis/check_balanced_panel.py                   | 146 [32m+++++[m
+ analysis/check_charts.py                           | 135 [32m+++++[m
+ analysis/check_data_access.py                      | 201 [32m+++++++[m
+ analysis/check_diffusion.py                        | 177 [32m+++++++[m
+ analysis/check_index.py                            | 175 [32m++++++[m
+ analysis/check_promo_intensity.py                  | 174 [32m++++++[m
+ analysis/check_transform.py                        | 171 [32m++++++[m
+ analysis/data_access.py                            | 237 [32m+++++++++[m
+ analysis/make_figures.py                           | 379 [32m+++++++++++++[m
+ analysis/transform.py                              | 589 [32m+++++++++++++++++++++[m
+ .../result_2026-07-26/ebag_basket_index.png        | Bin [31m0[m -> [32m142402[m bytes
+ .../result_2026-07-26/ebag_diffusion.png           | Bin [31m0[m -> [32m123850[m bytes
+ .../result_2026-07-26/ebag_promo_intensity.png     | Bin [31m0[m -> [32m97686[m bytes
+ .../result_2026-07-26/lidl_assortment.png          | Bin [31m0[m -> [32m137453[m bytes
+ .../result_2026-07-26/lidl_promo_intensity.png     | Bin [31m0[m -> [32m138203[m bytes
+ .../result_2026-07-27/ebag_basket_index.png        | Bin [31m0[m -> [32m142402[m bytes
+ .../result_2026-07-27/ebag_diffusion.png           | Bin [31m0[m -> [32m123850[m bytes
+ .../result_2026-07-27/ebag_promo_intensity.png     | Bin [31m0[m -> [32m97686[m bytes
+ .../result_2026-07-27/lidl_assortment.png          | Bin [31m0[m -> [32m137453[m bytes
+ .../result_2026-07-27/lidl_promo_intensity.png     | Bin [31m0[m -> [32m138203[m bytes
+ .../tmarket_archive/tmarket_basket_index.png       | Bin [31m0[m -> [32m178238[m bytes
+ .../tmarket_archive/tmarket_changes.png            | Bin [31m0[m -> [32m227714[m bytes
+ .../tmarket_archive/tmarket_diffusion.png          | Bin [31m0[m -> [32m147612[m bytes
+ .../tmarket_archive/tmarket_promo_intensity.png    | Bin [31m0[m -> [32m128571[m bytes
+ .../tmarket_archive/tmarket_staples.png            | Bin [31m0[m -> [32m200832[m bytes
+ database/database.py                               |  22 [32m+[m[31m-[m
+ install_browsers.py                                |   1 [31m-[m
+ pipeline/cleaner.py                                |  53 [32m+[m[31m-[m
+ pipeline/loader.py                                 |  57 [32m+[m[31m-[m
+ pipeline/validator.py                              | 100 [32m+[m[31m---[m
+ requirements-analysis.txt                          |   3 [32m+[m
+ src/ebag_scraper.py                                | 168 [32m++[m[31m----[m
+ src/lidl_scraper.py                                | 122 [32m++[m[31m---[m
+ src/tmarket_scraper.py                             | 102 [32m+[m[31m---[m
+ 41 files changed, 3275 insertions(+), 450 deletions(-)
