@@ -20,28 +20,12 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
-# Data files (optional - ако не искаш да качваш суровите данни)
+# Data files
 data/raw/
 
 *.db
 !products.db
 
-EBAG/
 archived/
-.vs/
-.claude/
 *.log
 scraper.log
-scraper_scheduler.log
-cc_page_data_debug.json
-tmarket_cards_*.html
-html_snapshots/
-
-merge_db.py
-check_db.py
-getHTML.py
-test_viz.py
-src/debug_cc_page_data.py
-check_ebag.py
-
-figures/
