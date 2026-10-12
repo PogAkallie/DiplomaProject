@@ -1,6 +1,8 @@
 """
 ebag_scraper.py
-Скрейпър за https://www.ebag.bg/
+Скрейпър за https://ebag.bg/ (между 05.10 и 09.10.2026 г. eBag
+премести сайта от https://www.ebag.bg/ на https://ebag.bg/, а старият
+адрес пренасочва към новия)
 
 eBag е едностранично приложение (SPA) - първоначалният HTML документ е празна обвивка (<div id="store-root">) без
 никакви продукти. Цялото съдържание се изгражда в браузъра от
@@ -39,6 +41,14 @@ JavaScript, който тегли данните от вътрешния JSON и
      изпълнението като неуспешно.
   4. Запис (commit) след всяка категория - частичен успех се запазва
      дори ако изпълнението бъде прекъснато по-късно.
+  5. Адресът на сайта не се предполага, а се наблюдава. Заявките
+     fetch() се изпращат от името на заредената страница и браузърът
+     ги допуска само към същия произход (схема + хост). Затова след
+     зареждането се прочита действителният адрес на страницата (след
+     евентуално пренасочване) и всички заявки към JSON интерфейса се
+     строят спрямо него. Адресът, с който продуктът се идентифицира в
+     базата, е отделна константа и не зависи от това накъде пренасочва
+     сайтът.
 
 Ред на pipeline-а:
     scraper  ->  cleaner  ->  validator  ->  loader  ->  БД
@@ -59,7 +69,24 @@ from database.database import get_connection, create_tables
 
 # Конфигурация
 
-BASE_URL = "https://www.ebag.bg"
+# Начален адрес за отваряне на сесията. Между 05.10 и 09.10.2026 г. eBag
+# премести сайта на ebag.bg (без www), а www.ebag.bg пренасочва към него.
+# Действителният произход се определя след зареждането (session_origin),
+# така че скрейпърът продължава да работи и при бъдещо пренасочване.
+START_URL = "https://ebag.bg/"
+
+# Допустими хостове на сесията: ebag.bg и негови поддомейни. Пренасочване
+# към чужд домейн се отчита като провал, вместо да се обхожда друг сайт.
+ALLOWED_HOST_SUFFIX = "ebag.bg"
+
+# Префикс на адреса, с който продуктът се идентифицира в базата
+# (UNIQUE(product_url, source_site)). Това е ключ за идентичност, а не
+# мрежов адрес. Всички записи от 07.07.2026 г. насам са с www.ebag.bg
+# и смяната на префикса би превърнала всеки продукт в нов, т.е. би
+# разкъсала историята на цените. Адресите с www остават работещи,
+# защото сайтът ги пренасочва към същия път в ebag.bg.
+PRODUCT_URL_BASE = "https://www.ebag.bg"
+
 SOURCE_SITE = "ebag"
 
 ROOT_CATEGORIES = {
@@ -191,6 +218,31 @@ def handle_cookie_banner(page) -> None:
     log.info("Cookie banner not found or already handled.")
 
 
+def session_origin(page_url: str) -> str:
+    """
+    Връща произхода (схема + хост) на реално заредената страница.
+
+    Заявките към JSON интерфейса се изпълняват чрез fetch() от името на
+    страницата, а браузърът допуска такива заявки без допълнителни
+    разрешения (CORS) само към същия произход. Ако сайтът пренасочи
+    към друг хост, заявките към стария хост се блокират и fetch()
+    завършва без HTTP отговор (status 0). Това беше причината за
+    неуспешните изпълнения на 12.10.2026 г., когато www.ebag.bg вече
+    пренасочваше към ebag.bg. Затова произходът се взима от адреса след
+    пренасочването, а не от константа.
+
+    Хвърля RuntimeError, ако страницата не е на https в домейна ebag.bg
+    (напр. пренасочване към чужд сайт или страница за грешка).
+    """
+    parsed = urlparse(page_url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not (
+        host == ALLOWED_HOST_SUFFIX or host.endswith("." + ALLOWED_HOST_SUFFIX)
+    ):
+        raise RuntimeError(f"Unexpected eBag page origin: {page_url!r}")
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
 # Достъп до JSON интерфейса през страницата
 
 _FETCH_JS = """
@@ -241,8 +293,16 @@ def fetch_json(page, url: str, retries: int = MAX_RETRIES) -> dict | list | None
         body = result.get("body", "")
 
         if not result.get("ok"):
-            log.warning("HTTP %s for %s (attempt %d/%d)",
-                        status, url, attempt, retries)
+            if status == 0:
+                # Няма HTTP отговор (мрежова грешка, таймаут или заявка,
+                # блокирана от браузъра, напр. CORS при различен произход).
+                # В журнала влизат текстът на грешката и адресът на
+                # страницата, за да е видима причината.
+                log.warning("HTTP 0 for %s (attempt %d/%d): %s [page: %s]",
+                            url, attempt, retries, str(body)[:200], page.url)
+            else:
+                log.warning("HTTP %s for %s (attempt %d/%d)",
+                            status, url, attempt, retries)
             if status == 429:
                 time.sleep(REQUEST_DELAY * attempt * 3)
             elif status in (500, 502, 503, 504):
@@ -363,9 +423,10 @@ def collect_listing_nodes(root_id: int, by_id: dict, children: dict) -> list:
     walk(root, [])
     return result
 
-def fetch_category_products(page, category_id: int) -> list | None:
+def fetch_category_products(page, origin: str, category_id: int) -> list | None:
     """
     Изтегля всички страници с продукти за дадена категория.
+    origin е произходът на сесията (вж. session_origin).
 
     Отговорът е стандартна странирана структура:
         {"count": N, "next": url|null, "previous": ..., "results": [...]}
@@ -387,7 +448,7 @@ def fetch_category_products(page, category_id: int) -> list | None:
             )
             break
 
-        url = f"{BASE_URL}/categories/{category_id}/products/json?page={page_number}"
+        url = f"{origin}/categories/{category_id}/products/json?page={page_number}"
         payload = fetch_json(page, url)
         if payload is None:
             log.error("Failed to fetch page %d for category %d.",
@@ -451,12 +512,14 @@ def process_api_product(item: dict, category_label: str, cursor) -> bool:
         log.warning("Product without name or id - skipped (id=%r).", product_id)
         return False
 
+    # Адресът служи за идентичност на продукта в базата, затова се строи
+    # с фиксирания PRODUCT_URL_BASE, а не с произхода на сесията.
     slug = (item.get("url_slug") or "").strip().strip("/")
     if slug:
-        product_url = f"{BASE_URL}/{slug}/{product_id}"
+        product_url = f"{PRODUCT_URL_BASE}/{slug}/{product_id}"
     else:
         # Резервен, но стабилен между изпълненията идентификатор
-        product_url = f"{BASE_URL}/products/{product_id}"
+        product_url = f"{PRODUCT_URL_BASE}/products/{product_id}"
 
     price_regular = to_float(item.get("price_eur"))
     price_current = to_float(item.get("current_price_eur"))
@@ -569,19 +632,31 @@ def scrape_ebag():
 
             try:
                 # 1. Установяване на сесия (Cloudflare, бисквитки)
-                log.info("Opening: %s", BASE_URL)
-                if not safe_goto(page, BASE_URL + "/"):
+                log.info("Opening: %s", START_URL)
+                if not safe_goto(page, START_URL):
                     raise RuntimeError(
                         "Cannot open eBag homepage - session not established."
                     )
                 page.wait_for_timeout(3000)
                 handle_cookie_banner(page)
 
+                # Произходът се определя от адреса след пренасочването.
+                # Всички заявки към JSON интерфейса се строят спрямо него.
+                origin = session_origin(page.url)
+                log.info("Session origin: %s", origin)
+                if urlparse(START_URL).netloc != urlparse(origin).netloc:
+                    log.warning(
+                        "eBag redirected %s -> %s; API requests follow "
+                        "the page origin.", START_URL, page.url,
+                    )
+
                 # 2. Дърво от категории (динамично откриване)
                 log.info("Fetching category tree…")
-                tree_payload = fetch_json(page, BASE_URL + "/categories/json")
+                tree_payload = fetch_json(page, origin + "/categories/json")
                 if tree_payload is None:
-                    raise RuntimeError("Cannot fetch /categories/json.")
+                    raise RuntimeError(
+                        f"Cannot fetch /categories/json (page: {page.url})."
+                    )
                 try:
                     by_id, children = build_category_tree(tree_payload)
                 except ValueError as e:
@@ -623,7 +698,7 @@ def scrape_ebag():
                     category_label = " / ".join(chain)
                     cid = cat["id"]
 
-                    products = fetch_category_products(page, cid)
+                    products = fetch_category_products(page, origin, cid)
                     if products is None:
                         failed_categories.append(f"{cid}:{category_label}")
                         continue
