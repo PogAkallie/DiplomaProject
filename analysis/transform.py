@@ -20,7 +20,11 @@ transform.py
   2. При повече от едно наблюдение за продукт в една седмица (възможно
      при ръчни повторни стартирания в различни дни — схемата допуска
      по един запис на ден) се запазва ПОСЛЕДНОТО по scraped_at: то
-     отразява крайното състояние на цената за седмицата.
+     отразява крайното състояние на цената за седмицата. Правилото
+     важи еднакво за редовната цена и за наличието на промоция, така
+     че двете описват едно и също наблюдение. В данните това е
+     съществено, защото седмицата от 27.04.2026 г. съдържа три
+     извличания (27.04, 28.04 и 02.05).
   3. Хронологичните редове се строят върху редовната цена
      (price_regular). Редове без редовна цена се изключват с изрично
      журналирано преброяване — липсата е видима, не тиха (принципът
@@ -29,6 +33,12 @@ transform.py
      информация (прекъсване на събирането или изчезнал продукт) и
      решението как да се третира принадлежи на конкретния анализ,
      не на трансформацията.
+  5. Правдоподобност на промените. Редовна цена, която между две
+     последователни наблюдения нараства повече от два пъти или
+     спада под половината, не се третира като ценово движение, а
+     като смяна на търговската единица (цена за брой срещу цена за
+     кутия, за килограм или за стек). Такива продукти се изключват от
+     панелните показатели чрез exclude_unit_changes с изричен отчет.
 """
 
 import logging
@@ -139,25 +149,73 @@ def weekly_price_matrix(weekly: pd.DataFrame) -> pd.DataFrame:
     return matrix
 
 
+def _last_weekly_observations(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Последното наблюдение с редовна цена за всяка двойка продукт и
+    седмица.
+
+    Това е същото наблюдение, от което weekly_regular_prices взема
+    седмичната цена. Обща помощна функция гарантира, че промоционалният
+    флаг и промоционалната цена се извеждат от точно същия ред, а не от
+    друго наблюдение в рамките на седмицата.
+    """
+    out = assign_week(df)
+    out = out.loc[out["price_regular"].notna()]
+    return (
+        out.sort_values("scraped_at")
+           .groupby(["product_id", "week"], as_index=False)
+           .tail(1)
+    )
+
+
 def weekly_promo_flags(df: pd.DataFrame) -> pd.DataFrame:
     """
     Широка булева матрица: редове = седмици, колони = product_id,
-    стойност True, когато продуктът е имал промоционална цена поне в
-    едно наблюдение през седмицата.
+    стойност True, когато ПОСЛЕДНОТО наблюдение на продукта през
+    седмицата е с промоционална цена.
+
+    Правилото съвпада с това на weekly_regular_prices, тоест цената и
+    промоционалният статус на продукта за седмицата идват от едно и
+    също наблюдение. Предишният вариант отбелязваше промоция, ако тя
+    присъства в което и да е наблюдение от седмицата. При седмица с
+    няколко извличания това завишаваше дела изкуствено. Пример за това
+    е T-Market в седмицата от 27.04.2026 г. с три извличания, при
+    която промоционалните продукти излизаха 720 вместо 402, а делът
+    27,3% вместо 15,3%.
 
     Предназначение: промоционалните СЕДМИЦИ се отбелязват върху
-    графиките на редовната цена като маркери, без промоционалната
-    ЦЕНА да участва в хронологичния ред — визуално разделение на
-    двата ценови реда, съответстващо на методологичното.
+    графиките на редовната цена, без промоционалната ЦЕНА да участва
+    в хронологичния ред — визуално разделение на двата ценови реда,
+    съответстващо на методологичното.
     """
-    out = assign_week(df)
+    last = _last_weekly_observations(df)
     flags = (
-        out.groupby(["week", "product_id"])["is_promo"]
-           .any()
-           .unstack(fill_value=False)
-           .sort_index()
+        last.set_index(["week", "product_id"])["is_promo"]
+            .astype(bool)
+            .unstack(fill_value=False)
+            .sort_index()
     )
     return flags
+
+
+def weekly_promo_prices(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Широка матрица на промоционалните цени: редове = седмици, колони =
+    product_id, стойност = price_discount от последното наблюдение на
+    седмицата или NaN, когато продуктът не е в промоция.
+
+    Предназначение: единствено изобразяване. Промоционалната цена се
+    показва върху графиките на отделни продукти като самостоятелен
+    маркер, така че читателят вижда дълбочината на отстъпката, без тя
+    да участва в нито един индекс или показател на редовната цена.
+    """
+    last = _last_weekly_observations(df)
+    prices = (
+        last.set_index(["week", "product_id"])["price_discount"]
+            .unstack()
+            .sort_index()
+    )
+    return prices
 
 
 # ---------------------------------------------------------------------------
@@ -288,6 +346,99 @@ def coverage_sensitivity(
         })
     return pd.DataFrame(rows)
 
+
+# ---------------------------------------------------------------------------
+# Правдоподобност на ценовите промени
+# ---------------------------------------------------------------------------
+# Методологичен контекст: индексът на Jevons осреднява логаритмите на
+# ценовите отношения, поради което един-единствен продукт с отношение
+# 20 или 0,05 измества логаритъма на средната толкова, колкото стотици
+# продукти с реални промени от няколко процента. В данните на T-Market
+# такива отношения не са ценови движения, а смяна на търговската
+# единица, при която страницата показва ту цената за брой, ту цената за
+# кутия, килограм или стек. Пример за това е „Десерт CANDY NUT 39 г“,
+# чиято редовна цена се сменя между 7,39 и 0,37 евро, и „Бира VAN PUR
+# 330 мл“ с преход от 0,81 на 4,86 евро. Четирите такива продукта
+# определяха почти изцяло видимите колебания на индекса на T-Market.
+#
+# Прагът е двукратно изменение между две последователни наблюдения в
+# която и да е посока. Редовна цена на хранителна стока, която се
+# удвоява или намалява наполовина в рамките на една седмица, е
+# неправдоподобна като ценова корекция. В същото време прагът е
+# достатъчно широк, за да запази всички действителни промени. В данните
+# на eBag най-голямата регистрирана промяна е +77,8% и тя остава в
+# анализа.
+
+UNIT_CHANGE_RATIO = 2.0
+
+
+def exclude_unit_changes(
+    panel: pd.DataFrame,
+    max_ratio: float = UNIT_CHANGE_RATIO,
+    quiet: bool = False,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Изключва от панела продуктите с неправдоподобен скок на редовната
+    цена.
+
+    Параметри:
+      panel      широка матрица седмици × продукти от balanced_panel за
+                 ЕДНА платформа
+      max_ratio  граница на правдоподобност (> 1). Продукт, чиято цена
+                 между две последователни наблюдения се увеличава
+                 повече от max_ratio пъти или спада под 1/max_ratio от
+                 предходната, се изключва изцяло.
+      quiet      при True изключването не се журналира като
+                 предупреждение. Използва се при многократно извикване,
+                 например в index_sensitivity.
+
+    Връща (clean, report):
+      clean   панелът без изключените продукти
+      report  по един ред на всеки неправдоподобен скок с колони week,
+              product_id, price_before, price_after и ratio. Таблицата
+              е доказателственият материал за раздела за качество на
+              данните.
+
+    Сравнението е с последната НАБЛЮДАВАНА цена, а не непременно с
+    предходната седмица, поради което скок през празнина също се
+    открива. Продуктът се изключва изцяло, а не само за засегнатите
+    седмици, защото след смяната на единицата цените му преди и след
+    нея вече не са съпоставими.
+    """
+    if not max_ratio > 1:
+        raise ValueError("max_ratio трябва да е по-голямо от 1.")
+
+    report_cols = ["week", "product_id", "price_before", "price_after", "ratio"]
+    if panel.empty:
+        return panel, pd.DataFrame(columns=report_cols)
+
+    previous = panel.ffill().shift(1)
+    ratio = panel / previous
+    jump = (panel.notna() & previous.notna()
+            & ((ratio > max_ratio) | (ratio < 1 / max_ratio)))
+
+    # Извличане на позициите чрез numpy, а не чрез stack(), за да е
+    # поведението еднакво в pandas 2 и pandas 3 (stack промени
+    # третирането на липсващите стойности между двете версии).
+    rows, cols = np.nonzero(jump.to_numpy())
+    report = pd.DataFrame({
+        "week": panel.index[rows],
+        "product_id": panel.columns[cols],
+        "price_before": previous.to_numpy()[rows, cols],
+        "price_after": panel.to_numpy()[rows, cols],
+    })
+    report["ratio"] = report["price_after"] / report["price_before"]
+
+    excluded = report["product_id"].unique()
+    clean = panel.drop(columns=excluded)
+    if len(excluded) and not quiet:
+        log.warning(
+            "Изключени %d продукта с неправдоподобен скок на редовната "
+            "цена (над %.0f пъти в едната или другата посока): %s.",
+            len(excluded), max_ratio, ", ".join(str(p) for p in excluded),
+        )
+    return clean, report.reset_index(drop=True)
+
 # ---------------------------------------------------------------------------
 # Кошничен ценови индекс
 # ---------------------------------------------------------------------------
@@ -360,6 +511,120 @@ def basket_index(panel: pd.DataFrame) -> pd.DataFrame:
         out["index_value"].iloc[-1] if len(out) else float("nan"),
     )
     return out
+
+
+# ---------------------------------------------------------------------------
+# Доверителен интервал на индекса
+# ---------------------------------------------------------------------------
+# Методологичен контекст: панелът е само един от възможните набори от
+# продукти на платформата. Ако асортиментът беше представен от друг
+# набор със същия размер, стойността на индекса би се различила
+# малко. Доверителният интервал измерва точно тази неопределеност и
+# показва дали едно движение от десети от процента се отличава от
+# нулата, или е в рамките на случайните колебания между наборите.
+#
+# Използва се методът на повторните извадки (бутстрап). Продуктите на
+# панела се изтеглят с връщане многократно, за всяка извадка индексът
+# се изчислява наново по същата формула, а границите на интервала са
+# съответните процентили на получените стойности. Зърното на
+# генератора е фиксирано, поради което всяко изпълнение върху едни и
+# същи данни дава еднакви граници и фигурите остават възпроизводими.
+
+BOOTSTRAP_SEED = 20260705
+
+
+def basket_index_ci(
+    panel: pd.DataFrame,
+    n_boot: int = 1000,
+    level: float = 0.95,
+    seed: int = BOOTSTRAP_SEED,
+) -> pd.DataFrame:
+    """
+    Доверителен интервал на кошничния индекс по седмици.
+
+    Параметри:
+      panel   същата матрица, подадена на basket_index
+      n_boot  брой повторни извадки от продуктите
+      level   доверително ниво, по подразбиране 95%
+      seed    зърно на генератора на случайни числа
+
+    Връща DataFrame, индексиран по седмица, с колони ci_low и ci_high,
+    съответно долната и горната граница на интервала в единиците на
+    индекса (база 100). В базовата седмица и двете граници са 100.
+
+    Изчисление: всяка извадка се представя чрез броя пъти, в които е
+    изтеглен всеки продукт. Така сумата на логаритмите и броят на
+    наличните продукти за всяка седмица се получават с едно матрично
+    умножение, без цикъл по седмиците, а резултатът е тъждествен с
+    изчисляването на basket_index върху изтеглените продукти.
+    """
+    cols = ["ci_low", "ci_high"]
+    if panel.empty:
+        return pd.DataFrame(columns=cols)
+    if not 0 < level < 1:
+        raise ValueError("level трябва да е в интервала (0, 1).")
+
+    base = panel.apply(lambda s: s.dropna().iloc[0])
+    logs = np.log(panel.div(base, axis="columns").to_numpy(dtype=float))
+    present = ~np.isnan(logs)
+    values = np.where(present, logs, 0.0)
+
+    rng = np.random.default_rng(seed)
+    n = logs.shape[1]
+    counts = rng.multinomial(n, np.full(n, 1.0 / n), size=n_boot)
+    sums = counts @ values.T
+    used = counts @ present.T.astype(float)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        draws = np.exp(sums / np.where(used > 0, used, np.nan)) * 100
+
+    tail = (1 - level) / 2 * 100
+    low, high = np.nanpercentile(draws, [tail, 100 - tail], axis=0)
+    out = pd.DataFrame({"ci_low": low, "ci_high": high}, index=panel.index)
+    log.info(
+        "Доверителен интервал (%.0f%%, %d извадки): крайна седмица "
+        "от %.2f до %.2f.",
+        level * 100, n_boot, out["ci_low"].iloc[-1], out["ci_high"].iloc[-1],
+    )
+    return out
+
+
+def index_sensitivity(
+    matrix: pd.DataFrame,
+    thresholds: Sequence[float] = (0.5, 0.6, 0.7, 0.8, 0.9, 1.0),
+    max_ratio: float = UNIT_CHANGE_RATIO,
+) -> pd.DataFrame:
+    """
+    Чувствителност на крайната стойност на индекса към прага на панела.
+
+    Параметри:
+      matrix      пълната седмична матрица на ЕДНА платформа
+      thresholds  праговете на присъствие, за които се строи панел
+      max_ratio   границата на правдоподобност от exclude_unit_changes
+
+    Връща DataFrame с по един ред на праг и колони threshold,
+    n_products (размер на панела), n_excluded (изключени поради смяна на
+    единицата), index_end_raw (крайна стойност без изключване) и
+    index_end (крайна стойност след изключване).
+
+    Предназначение: методологичната обосновка на прага от 80%. Ако
+    крайната стойност остава почти еднаква в широк интервал от
+    прагове, изборът на конкретния праг не влияе на извода.
+    """
+    rows = []
+    coverage = product_coverage(matrix)
+    for t in thresholds:
+        panel = matrix.loc[:, coverage >= t]
+        clean, report = exclude_unit_changes(panel, max_ratio, quiet=True)
+        raw_idx = basket_index(panel)
+        clean_idx = basket_index(clean)
+        rows.append({
+            "threshold": t,
+            "n_products": clean.shape[1],
+            "n_excluded": int(report["product_id"].nunique()) if len(report) else 0,
+            "index_end_raw": float(raw_idx["index_value"].iloc[-1]) if len(raw_idx) else float("nan"),
+            "index_end": float(clean_idx["index_value"].iloc[-1]) if len(clean_idx) else float("nan"),
+        })
+    return pd.DataFrame(rows)
 
 # ---------------------------------------------------------------------------
 # Дифузия на ценовите промени
@@ -587,3 +852,980 @@ def repeat_price_stability(weekly: pd.DataFrame) -> pd.DataFrame:
         unchanged / len(out) * 100 if len(out) else float("nan"),
     )
     return out
+
+# ---------------------------------------------------------------------------
+# Верижен кошничен индекс при ротационен асортимент
+# ---------------------------------------------------------------------------
+# Методологичен контекст: кошничният индекс на Jevons изисква балансиран
+# панел, тоест стабилно множество продукти, присъстващи в почти всички
+# седмици. Lidl не оставя такова множество, защото предложението се
+# подменя ежеседмично и нито един продукт не достига дори една трета
+# присъствие. Наивното прилагане на balanced_panel върху платформата
+# връща празен панел и индексът остава неизчислим.
+#
+# Решението следва практиката на официалната ценова статистика при
+# бърза смяна на асортимента, известна като метод на съпоставените
+# продукти. Вместо обща база за целия период индексът се строи ВЕРИЖНО,
+# като всяка седмица се сравнява единствено с непосредствено
+# предходната и то само по продуктите, наблюдавани и в двете. Така
+# изискването за стабилен състав отпада, защото е достатъчно съседните
+# седмици да имат достатъчно голяма обща част.
+#
+# Когато и това припокриване изчезне, веригата се прекъсва и се започва
+# нов отрязък с база 100. Прекъсването не е дефект на изчислението, а
+# пряко следствие от пълната смяна на предложението и затова остава
+# видимо във фигурата, вместо да бъде запълнено изкуствено. Принципът е
+# същият, който transform.py прилага и към липсващите седмици, а именно
+# че празнината носи информация.
+
+
+def assortment_continuity(matrix: pd.DataFrame) -> pd.DataFrame:
+    """
+    Приемственост на асортимента между съседни седмици.
+
+    Параметри:
+      matrix  широка матрица седмици × продукти от weekly_price_matrix
+              за ЕДНА платформа
+
+    Връща DataFrame, индексиран по седмица, с колони:
+      n_observed  брой наблюдавани продукти през седмицата
+      n_matched   брой продукти, наблюдавани и през предходната седмица
+      share_matched  делът на съпоставимите спрямо наблюдаваните
+
+    Показателят отговаря на въпроса доколко предложението на дадена
+    седмица е продължение на предходното. Стойност близо до нула
+    означава пълна подмяна на асортимента и прекъсване на всяка
+    хронологична връзка между двете седмици.
+    """
+    cols = ["n_observed", "n_matched", "share_matched"]
+    if matrix.empty:
+        return pd.DataFrame(columns=cols)
+
+    observed = matrix.notna()
+    prev = observed.shift(1, fill_value=False)
+
+    out = pd.DataFrame({
+        "n_observed": observed.sum(axis=1),
+        "n_matched": (observed & prev).sum(axis=1),
+    })
+    denom = out["n_observed"].where(out["n_observed"] > 0)
+    out["share_matched"] = out["n_matched"] / denom
+    return out
+
+
+def chained_basket_index(
+    matrix: pd.DataFrame,
+    min_overlap: int = 30,
+    min_segment_weeks: int = 2,
+) -> pd.DataFrame:
+    """
+    Верижен кошничен индекс по метода на съпоставените продукти.
+
+    Параметри:
+      matrix             широка матрица седмици × продукти от
+                         weekly_price_matrix за ЕДНА платформа
+      min_overlap        минимален брой съпоставими продукти между две
+                         съседни седмици, за да се смята връзката за
+                         надеждна. По подразбиране 30, тъй като при
+                         по-малка обща част геометричната средна става
+                         чувствителна към единични продукти.
+      min_segment_weeks  минимална дължина на отрязък, за да бъде
+                         върнат. Отрязък от една седмица няма с какво
+                         да бъде сравнен и не носи информация, затова
+                         по подразбиране отпада.
+
+    Връща DataFrame, индексиран по седмица, с колони:
+      index_value  стойност на индекса в рамките на отрязъка, с база 100
+                   при първата му седмица
+      matched      брой продукти, участвали във връзката със
+                   съответната предходна седмица
+      link_pct     изменение на индекса спрямо предходната седмица в
+                   проценти
+      segment      пореден номер на отрязъка, който служи за
+                   разделянето на линията във фигурата
+
+    Изчисление: за всяка двойка съседни седмици се вземат продуктите с
+    налична редовна цена и в двете, изчислява се геометричната средна
+    на ценовите им отношения и с нея се умножава натрупаната стойност
+    на индекса. Геометричната средна се получава чрез логаритми по
+    същия начин както в basket_index, поради което двата показателя
+    остават методологически съпоставими.
+    """
+    cols = ["index_value", "matched", "link_pct", "segment"]
+    if matrix.empty or matrix.shape[0] < 2:
+        return pd.DataFrame(columns=cols)
+
+    if (matrix.fillna(1) <= 0).any().any():
+        raise ValueError(
+            "Матрицата съдържа нулеви или отрицателни цени, а "
+            "геометричната средна изисква строго положителни стойности."
+        )
+
+    weeks = list(matrix.index)
+    records: list[dict] = []
+    segment = 1
+    value = 100.0
+
+    for position, week in enumerate(weeks):
+        if position == 0:
+            records.append({"index_value": 100.0, "matched": 0,
+                            "link_pct": float("nan"), "segment": segment})
+            continue
+
+        current = matrix.loc[week]
+        previous = matrix.loc[weeks[position - 1]]
+        both = current.notna() & previous.notna()
+        matched = int(both.sum())
+
+        if matched < min_overlap:
+            # Веригата се къса, защото предложението е сменено изцяло.
+            segment += 1
+            value = 100.0
+            records.append({"index_value": value, "matched": matched,
+                            "link_pct": float("nan"), "segment": segment})
+            continue
+
+        link = float(np.exp(np.log(current[both] / previous[both]).mean()))
+        value *= link
+        records.append({"index_value": value, "matched": matched,
+                        "link_pct": (link - 1) * 100, "segment": segment})
+
+    out = pd.DataFrame(records, index=pd.Index(weeks, name="week"))
+
+    sizes = out.groupby("segment")["index_value"].transform("size")
+    dropped = int((sizes < min_segment_weeks).sum())
+    out = out[sizes >= min_segment_weeks]
+
+    log.info(
+        "Верижен индекс: %d седмици в %d отрязъка, отпаднали %d "
+        "изолирани седмици, средно %.0f съпоставими продукта на връзка.",
+        len(out), out["segment"].nunique() if len(out) else 0, dropped,
+        out.loc[out["matched"] > 0, "matched"].mean() if len(out) else float("nan"),
+    )
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Категорийна разбивка
+# ---------------------------------------------------------------------------
+# Методологичен контекст: обобщеният индекс показва движението на цялата
+# кошница, но скрива вътрешните различия между продуктовите групи. Ако
+# една група има осезаемо различно поведение от останалите, това е
+# съдържателна находка, а не шум. Категорийната разбивка изчислява
+# същия индекс на Jevons поотделно за всяка водеща категория, поради
+# което стойностите остават пряко съпоставими помежду си и с общия
+# индекс.
+
+
+def leading_category(meta: pd.DataFrame, depth: int = 1) -> pd.Series:
+    """
+    Извлича водещото ниво на категорията от пълния ѝ път.
+
+    Параметри:
+      meta   таблицата от product_metadata с колона category
+      depth  брой нива, които да се запазят. Стойност 1 връща само
+             най-горното ниво, например „Напитки", докато стойност 2
+             връща и второто ниво.
+
+    eBag записва категорията като пълен път през дървото на каталога,
+    например „Напитки / Вино / Бяло вино". Пълният път дава над
+    седемстотин отделни стойности, което е неизползваемо за разбивка,
+    докато водещото ниво дава девет групи с достатъчен брой продукти
+    във всяка. Продуктите без категория получават изрична стойност
+    „Без категория", за да останат видими, вместо да изчезнат тихо.
+    """
+    if "category" not in meta.columns:
+        raise KeyError("Очаква се колона 'category' от product_metadata.")
+
+    parts = meta["category"].fillna("").str.split(" / ")
+    out = parts.apply(lambda p: " / ".join(p[:depth]).strip())
+    return out.replace("", "Без категория")
+
+
+def category_index(panel: pd.DataFrame, categories: pd.Series) -> pd.DataFrame:
+    """
+    Индекс на Jevons, изчислен поотделно за всяка категория.
+
+    Параметри:
+      panel       широка матрица седмици × продукти от balanced_panel
+                  за ЕДНА платформа
+      categories  редица категория по product_id, обикновено резултат
+                  от leading_category
+
+    Връща DataFrame, индексиран по седмица, с по една колона на
+    категория и стойности на индекса с база 100 при първата седмица.
+
+    Изчислението повтаря basket_index, но осредняването на логаритмите
+    става в рамките на всяка категория поотделно, поради което
+    получените редове са частни случаи на общия индекс. Общият индекс
+    се възпроизвежда като ГЕОМЕТРИЧНА средна на категорийните индекси,
+    претеглена с броя продукти с цена през съответната седмица, а не
+    като претеглена сума. Тъждеството е точно, защото логаритъмът на
+    общия индекс е средната на логаритмите, а тя се разлага по групи.
+    """
+    if panel.empty:
+        return pd.DataFrame()
+
+    groups = categories.reindex(panel.columns).fillna("Без категория")
+    base = panel.apply(lambda s: s.dropna().iloc[0])
+    log_relatives = np.log(panel.div(base, axis="columns"))
+
+    out = np.exp(log_relatives.T.groupby(groups).mean().T) * 100
+    out.columns.name = "category"
+
+    log.info("Категориен индекс: %d категории върху %d продукта.",
+             out.shape[1], panel.shape[1])
+    return out
+
+
+def category_change(
+    panel: pd.DataFrame,
+    categories: pd.Series,
+    n_boot: int = 0,
+    level: float = 0.95,
+    seed: int = BOOTSTRAP_SEED,
+) -> pd.DataFrame:
+    """
+    Обобщено изменение на индекса по категории за целия период.
+
+    Параметри:
+      panel       широка матрица седмици × продукти от balanced_panel
+      categories  редица категория по product_id
+      n_boot      брой повторни извадки за доверителния интервал. При
+                  стойност 0 (по подразбиране) интервал не се изчислява.
+      level       доверително ниво на интервала
+      seed        зърно на генератора, за възпроизводимост
+
+    Връща DataFrame, индексиран по категория, с колони:
+      n_products  брой продукти от панела в категорията
+      index_end   стойност на категорийния индекс в последната седмица
+      change_pct  изменението спрямо базата в проценти
+      ci_low,     границите на доверителния интервал на change_pct,
+      ci_high     само при n_boot > 0
+
+    Показателят свежда всяка категория до едно число и служи за
+    подреждане на категориите по посока и размер на движението.
+    Интервалът е получен чрез повторни извадки от продуктите на
+    категорията с наблюдение в последната седмица. Той предпазва от
+    свръхтълкуване на малките категории, при които няколко продукта
+    с големи промени могат да изместят средната. Когато интервалът
+    включва нулата, изменението на категорията не се отличава
+    надеждно от липса на изменение.
+    """
+    idx = category_index(panel, categories)
+    if idx.empty:
+        return pd.DataFrame(columns=["n_products", "index_end", "change_pct"])
+
+    groups = categories.reindex(panel.columns).fillna("Без категория")
+    out = pd.DataFrame({
+        "n_products": groups.value_counts().reindex(idx.columns).astype(int),
+        "index_end": idx.iloc[-1],
+    })
+    out["change_pct"] = out["index_end"] - 100
+
+    if n_boot > 0:
+        base = panel.apply(lambda s: s.dropna().iloc[0])
+        last_logs = np.log(panel.iloc[-1] / base)
+        rng = np.random.default_rng(seed)
+        tail = (1 - level) / 2 * 100
+        bounds = {}
+        for category in out.index:
+            values = last_logs[groups == category].dropna().to_numpy()
+            if len(values) == 0:
+                bounds[category] = (np.nan, np.nan)
+                continue
+            picks = rng.integers(0, len(values), size=(n_boot, len(values)))
+            draws = (np.exp(values[picks].mean(axis=1)) - 1) * 100
+            bounds[category] = tuple(np.percentile(draws, [tail, 100 - tail]))
+        out["ci_low"] = [bounds[c][0] for c in out.index]
+        out["ci_high"] = [bounds[c][1] for c in out.index]
+
+    return out.sort_values("change_pct")
+
+
+# ---------------------------------------------------------------------------
+# Размер на ценовите промени
+# ---------------------------------------------------------------------------
+# Методологичен контекст: дифузията брои колко продукта се движат, но
+# не казва с колко. Разпределението на размера отговаря именно на този
+# въпрос и разграничава дребните закръгления от действителните ценови
+# корекции. Разглеждат се само действително променените наблюдения,
+# тъй като неподвижните продукти биха струпали цялото разпределение в
+# нулата и биха скрили съдържателната му част.
+
+
+def price_change_magnitudes(panel: pd.DataFrame) -> pd.DataFrame:
+    """
+    Относително изменение на редовната цена при всяка регистрирана
+    промяна между съседни седмици.
+
+    Параметри:
+      panel  широка матрица седмици × продукти от balanced_panel за
+             ЕДНА платформа
+
+    Връща „дълга" таблица с колони:
+      week          седмицата, в която промяната е регистрирана
+      product_id    продуктът
+      price_before  цената през предходната седмица
+      price_after   цената през текущата седмица
+      change_pct    изменението в проценти
+
+    Продукт без цена в някоя от двете съседни седмици не участва в
+    сравнението за тази двойка. Неподвижните продукти се изключват,
+    защото нулевата промяна е предмет на дифузията, а не на анализа
+    на размера.
+    """
+    cols = ["week", "product_id", "price_before", "price_after", "change_pct"]
+    if panel.empty or panel.shape[0] < 2:
+        return pd.DataFrame(columns=cols)
+
+    previous = panel.shift(1)
+    both = panel.notna() & previous.notna()
+    changed = both & (panel != previous)
+
+    # Бележка за stack(): от pandas 3 методът запазва липсващите
+    # стойности, поради което изричното им отстраняване е задължително.
+    # Без него таблицата би съдържала по един ред за всяка двойка
+    # продукт и седмица, а не само за действително променените.
+    out = pd.DataFrame({
+        "price_before": previous.where(changed).stack(),
+        "price_after": panel.where(changed).stack(),
+    }).dropna()
+    if out.empty:
+        return pd.DataFrame(columns=cols)
+
+    out = out.reset_index()
+    out.columns = ["week", "product_id", "price_before", "price_after"]
+    out["change_pct"] = (out["price_after"] / out["price_before"] - 1) * 100
+
+    log.info(
+        "Регистрирани %d промени на редовната цена, от които %d нагоре "
+        "и %d надолу, среден размер по абсолютна стойност %.2f%%.",
+        len(out), int((out["change_pct"] > 0).sum()),
+        int((out["change_pct"] < 0).sum()),
+        out["change_pct"].abs().mean(),
+    )
+    return out
+
+
+def change_distribution(
+    magnitudes: pd.DataFrame,
+    edges: Sequence[float] = (-20, -10, -5, -2, 0, 2, 5, 10, 20),
+) -> pd.DataFrame:
+    """
+    Разпределение на размера на ценовите промени по интервали.
+
+    Параметри:
+      magnitudes  резултатът от price_change_magnitudes
+      edges       вътрешните граници на интервалите в проценти. Извън
+                  тях се добавят два отворени интервала, които поемат
+                  единичните резки промени, без те да разтягат скалата
+                  на фигурата.
+
+    Връща DataFrame с колони:
+      label      четим надпис на интервала
+      n          брой промени в интервала
+      direction  посока на промяната, която служи за оцветяването на
+                 фигурата и приема стойности „надолу" и „нагоре"
+      lower,     долната и горната граница на интервала в проценти
+      upper      (±inf за двата отворени интервала). Интервалите
+                 включват горната си граница. Фигурата строи надписите
+                 си от тези граници, за да ги изпише с десетична
+                 запетая и истински знак минус.
+      share      делът на интервала от всички промени
+
+    Обединяването на крайните стойности в отворени интервали е
+    съзнателно решение. В данните на T-Market се срещат единични
+    промени от стотици проценти, породени от смяна на търговската
+    единица, и без обединяване те биха направили останалата част от
+    разпределението нечетима.
+    """
+    out_cols = ["label", "n", "direction", "lower", "upper", "share"]
+    if magnitudes.empty:
+        return pd.DataFrame(columns=out_cols)
+
+    bounds = [-np.inf, *edges, np.inf]
+    binned = pd.cut(magnitudes["change_pct"], bins=bounds, right=True)
+    counts = binned.value_counts().sort_index()
+
+    labels: list[str] = []
+    for i, interval in enumerate(counts.index):
+        if i == 0:
+            labels.append(f"под {edges[0]:g}%")
+        elif i == len(counts) - 1:
+            labels.append(f"над {edges[-1]:g}%")
+        else:
+            labels.append(f"от {interval.left:g}% до {interval.right:g}%")
+
+    out = pd.DataFrame({
+        "label": labels,
+        "n": counts.to_numpy(dtype=int),
+        "direction": ["надолу" if iv.right <= 0 else "нагоре"
+                      for iv in counts.index],
+        "lower": [float(iv.left) for iv in counts.index],
+        "upper": [float(iv.right) for iv in counts.index],
+    })
+    total = out["n"].sum()
+    out["share"] = out["n"] / total if total else 0.0
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Календар на събирането
+# ---------------------------------------------------------------------------
+# Методологичен контекст: седмичната решетка скрива в кой ден и колко
+# пъти е събирана платформата. За повечето показатели това е без
+# значение, но при Lidl денят на извличането определя кои оферти са
+# видими. Данните показват, че в петък и събота сайтът вече съдържа и
+# офертите за следващата седмица, поради което извличане в тези дни
+# удвоява наблюдавания асортимент. Пример за това е наборът от
+# 02.05.2026 г., който съдържа всичките 220 оферти от 04.05.2026 г., и
+# наборът от 29.05.2026 г., който съдържа всичките 298 оферти от
+# 01.06.2026 г. Календарът прави тези седмици разпознаваеми, за да
+# бъдат отбелязани във фигурите.
+
+
+def collection_calendar(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Календар на събирането по седмици за ЕДНА платформа.
+
+    Параметри:
+      df  наблюденията от data_access.load_price_observations
+
+    Връща DataFrame, индексиран по седмица, с колони:
+      n_days     брой различни дни на извличане през седмицата
+      first_day  първият ден на извличане (дата в UTC)
+      last_day   последният ден на извличане
+      weekdays   кортеж от дните от седмицата на извличанията
+                 (понеделник = 0, неделя = 6)
+    """
+    cols = ["n_days", "first_day", "last_day", "weekdays"]
+    if df.empty:
+        return pd.DataFrame(columns=cols)
+
+    out = assign_week(df)
+    out["day"] = out["scraped_at"].dt.date
+    days = out.groupby("week")["day"]
+    calendar = pd.DataFrame({
+        "n_days": days.nunique(),
+        "first_day": days.min(),
+        "last_day": days.max(),
+    })
+    calendar["weekdays"] = days.apply(
+        lambda s: tuple(sorted({d.weekday() for d in s})))
+    return calendar.sort_index()
+
+
+# ---------------------------------------------------------------------------
+# Обобщение по продукт за фигурите на отделни продукти
+# ---------------------------------------------------------------------------
+
+def product_price_summary(
+    weekly: pd.DataFrame,
+    promo_prices: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """
+    Кратко описание на ценовата история на всеки продукт.
+
+    Параметри:
+      weekly        "дългата" седмична таблица от weekly_regular_prices
+      promo_prices  матрицата от weekly_promo_prices; ако липсва,
+                    колоните за промоциите остават празни
+
+    Връща DataFrame, индексиран по product_id, с колони:
+      n_weeks       брой седмици с наблюдение
+      first_price   първата наблюдавана редовна цена
+      last_price    последната наблюдавана редовна цена
+      n_changes     брой промени на редовната цена между
+                    последователни наблюдения
+      promo_weeks   брой седмици с промоционална цена
+      discount_min, най-малката и най-голямата отстъпка в проценти
+      discount_max  спрямо редовната цена от същата седмица
+      discount_mean средната отстъпка за промоционалните седмици
+
+    Предназначение: бележките над отделните графики във фигурите на
+    T-Market, например брой промоционални седмици и дълбочина на
+    отстъпката, които читателят иначе трябва да разчита от маркерите.
+    """
+    ordered = weekly.sort_values(["product_id", "week"])
+    grouped = ordered.groupby("product_id")["price_regular"]
+    out = pd.DataFrame({
+        "n_weeks": grouped.size(),
+        "first_price": grouped.first(),
+        "last_price": grouped.last(),
+        "n_changes": grouped.apply(lambda s: int((s.diff().fillna(0) != 0).sum())),
+    })
+    out["promo_weeks"] = 0
+    out["discount_min"] = np.nan
+    out["discount_max"] = np.nan
+    out["discount_mean"] = np.nan
+
+    if promo_prices is not None and not promo_prices.empty:
+        regular = ordered.pivot(index="week", columns="product_id",
+                                values="price_regular")
+        promo = promo_prices.reindex(index=regular.index, columns=regular.columns)
+        discount = (1 - promo / regular) * 100
+        out["promo_weeks"] = promo.notna().sum().reindex(out.index).fillna(0).astype(int)
+        out["discount_min"] = discount.min().reindex(out.index)
+        out["discount_max"] = discount.max().reindex(out.index)
+        out["discount_mean"] = discount.mean().reindex(out.index)
+    return out
+
+# ---------------------------------------------------------------------------
+# Описателна статистика на цените
+# ---------------------------------------------------------------------------
+# Методологичен контекст: показателите дотук описват ИЗМЕНЕНИЕТО на
+# цените. Описателната статистика добавя РАВНИЩЕТО и разсейването им,
+# тоест минималната, максималната, средната и медианната цена и
+# стандартното отклонение във всяка категория. Цените на различните
+# продукти не са пряко съпоставими, защото се отнасят за различни стоки
+# и разфасовки. Затова статистиката на равнището описва асортимента в
+# един момент и не се тълкува като ценово движение. Движението във
+# времето се описва от price_variability, която сравнява всеки продукт
+# единствено със самия него, а discount_depth обобщава колко дълбоки
+# са отстъпките в промоционалните седмици.
+
+TOTAL_LABEL = "Общо"
+LEVEL_COLUMNS = ["n_products", "min", "p05", "q1", "median", "mean", "q3",
+                 "p95", "max", "std"]
+VARIABILITY_COLUMNS = ["n_products", "n_changed", "share_unchanged",
+                       "changes_mean", "cv_changed"]
+DISCOUNT_COLUMNS = ["n_obs", "n_products", "min", "median", "mean", "max", "std"]
+
+
+def _describe(values: pd.Series) -> dict:
+    """
+    Минимум, 5-и процентил, квартили, медиана, средна, 95-и процентил,
+    максимум и стандартно отклонение на подадените стойности.
+    Стандартното отклонение е извадковото, с делител n − 1, а при една
+    стойност разсейване няма как да се измери и то остава празно.
+    Процентилите служат на фигурата с разпределението, чиито мустаци
+    стигат от 5-ия до 95-ия процентил, вместо до крайните стойности.
+    """
+    values = pd.Series(values, dtype=float).dropna()
+    n = len(values)
+    if n == 0:
+        return {"n_products": 0, **{c: np.nan for c in LEVEL_COLUMNS[1:]}}
+    return {
+        "n_products": n,
+        "min": values.min(),
+        "p05": values.quantile(0.05),
+        "q1": values.quantile(0.25),
+        "median": values.median(),
+        "mean": values.mean(),
+        "q3": values.quantile(0.75),
+        "p95": values.quantile(0.95),
+        "max": values.max(),
+        "std": values.std(ddof=1) if n > 1 else np.nan,
+    }
+
+
+def _with_total(rows: dict[str, dict], total: dict, columns: list[str],
+                sort_by: str | None = None) -> pd.DataFrame:
+    """
+    Таблица с по един ред на категория и заключителен ред „Общо“.
+    Категориите се подреждат по sort_by в низходящ ред, а редът „Общо“
+    винаги остава последен, за да не се смесва с категориите.
+    """
+    out = pd.DataFrame.from_dict(rows, orient="index", columns=columns)
+    if sort_by is not None and not out.empty:
+        out = out.sort_values(sort_by, ascending=False, kind="stable")
+    out.loc[TOTAL_LABEL] = pd.Series(total)[columns]
+    out.index.name = "category"
+    return out
+
+
+def price_level_statistics(
+    weekly: pd.DataFrame,
+    categories: pd.Series,
+    week=None,
+) -> pd.DataFrame:
+    """
+    Описателна статистика на редовните цени през една седмица, по
+    категории.
+
+    Параметри:
+      weekly      "дългата" седмична таблица от weekly_regular_prices за
+                  ЕДНА платформа
+      categories  редица категория по product_id, обикновено резултат от
+                  leading_category
+      week        седмицата, която се описва. По подразбиране е
+                  последната седмица в данните, тоест актуалното
+                  състояние на асортимента.
+
+    Връща DataFrame, индексиран по категория, с колони:
+      n_products  брой продукти с редовна цена през седмицата
+      min, max    най-ниската и най-високата цена
+      p05, p95    5-ият и 95-ият процентил, между които попадат 90% от
+                  цените
+      q1, q3      първият и третият квартил, между които попада средната
+                  половина от цените
+      median      медианната цена
+      mean        средната аритметична цена
+      std         извадковото стандартно отклонение
+
+    Категориите са подредени по медианната цена в низходящ ред, а
+    последният ред „Общо“ описва всички продукти на платформата заедно.
+    Описва се цялото наблюдавано предложение през седмицата, а не само
+    балансираният панел, защото въпросът тук е какво предлага
+    платформата, а не как се движат цените.
+    """
+    if weekly.empty:
+        return pd.DataFrame(columns=LEVEL_COLUMNS)
+
+    week = weekly["week"].max() if week is None else week
+    snapshot = weekly.loc[weekly["week"] == week, ["product_id", "price_regular"]]
+    if snapshot.empty:
+        return pd.DataFrame(columns=LEVEL_COLUMNS)
+
+    groups = snapshot["product_id"].map(categories).fillna("Без категория")
+    rows = {name: _describe(part["price_regular"])
+            for name, part in snapshot.groupby(groups)}
+    out = _with_total(rows, _describe(snapshot["price_regular"]),
+                      LEVEL_COLUMNS, sort_by="median")
+    out["n_products"] = out["n_products"].astype(int)
+
+    log.info(
+        "Описателна статистика за седмицата от %s: %d продукта в %d "
+        "категории, медианна цена %.2f.",
+        week, int(out.loc[TOTAL_LABEL, "n_products"]), len(rows),
+        out.loc[TOTAL_LABEL, "median"],
+    )
+    return out
+
+
+def price_variability(panel: pd.DataFrame, categories: pd.Series) -> pd.DataFrame:
+    """
+    Изменчивост на редовната цена на всеки продукт във времето,
+    обобщена по категории.
+
+    Параметри:
+      panel       широка матрица седмици × продукти, обикновено
+                  изчистеният балансиран панел на ЕДНА платформа
+      categories  редица категория по product_id
+
+    Връща DataFrame, индексиран по категория, с колони:
+      n_products       брой продукти с поне две наблюдения
+      n_changed        брой продукти с поне една промяна на редовната
+                       цена между последователни наблюдения
+      share_unchanged  делът на продуктите, чиято цена не се е
+                       променила нито веднъж
+      changes_mean     средният брой промени на продукт
+      cv_changed       средният коефициент на вариация (стандартното
+                       отклонение на цената на продукта, разделено на
+                       средната му цена, в проценти) сред продуктите с
+                       промяна
+
+    За разлика от price_level_statistics тук всеки продукт се сравнява
+    единствено със самия себе си, поради което разликите в разфасовките
+    не влияят. Коефициентът на вариация се изчислява само за
+    променените продукти, защото неподвижните имат нулево разсейване и
+    биха свели средната до стойност, която не описва никоя действителна
+    промяна. Празнина в наблюденията не се брои за промяна, тъй като се
+    сравняват последователните НАЛИЧНИ стойности.
+    """
+    if panel.empty:
+        return pd.DataFrame(columns=VARIABILITY_COLUMNS)
+
+    rows_by_product = []
+    for product_id in panel.columns:
+        values = panel[product_id].dropna()
+        if len(values) < 2:
+            continue
+        changes = int((values.diff().iloc[1:] != 0).sum())
+        rows_by_product.append({
+            "product_id": product_id,
+            "changes": changes,
+            "cv": values.std(ddof=1) / values.mean() * 100 if changes else 0.0,
+        })
+    per_product = pd.DataFrame(rows_by_product,
+                               columns=["product_id", "changes", "cv"])
+    if per_product.empty:
+        return pd.DataFrame(columns=VARIABILITY_COLUMNS)
+
+    per_product["category"] = (per_product["product_id"].map(categories)
+                               .fillna("Без категория"))
+
+    def summarize(part: pd.DataFrame) -> dict:
+        changed = part[part["changes"] > 0]
+        return {
+            "n_products": len(part),
+            "n_changed": len(changed),
+            "share_unchanged": 1 - len(changed) / len(part),
+            "changes_mean": part["changes"].mean(),
+            "cv_changed": changed["cv"].mean() if len(changed) else np.nan,
+        }
+
+    rows = {name: summarize(part)
+            for name, part in per_product.groupby("category")}
+    out = _with_total(rows, summarize(per_product), VARIABILITY_COLUMNS,
+                      sort_by="share_unchanged")
+    for column in ("n_products", "n_changed"):
+        out[column] = out[column].astype(int)
+    log.info(
+        "Изменчивост: %d продукта, без нито една промяна %.1f%%.",
+        int(out.loc[TOTAL_LABEL, "n_products"]),
+        out.loc[TOTAL_LABEL, "share_unchanged"] * 100,
+    )
+    return out
+
+
+def discount_depth(
+    promo_prices: pd.DataFrame,
+    regular: pd.DataFrame,
+    categories: pd.Series,
+) -> pd.DataFrame:
+    """
+    Дълбочина на отстъпката в промоционалните седмици, по категории.
+
+    Параметри:
+      promo_prices  матрицата от weekly_promo_prices за платформата
+      regular       широка ценова матрица на СЪЩАТА платформа, която
+                    определя състава. При стабилен асортимент това е
+                    изчистеният балансиран панел, а при Lidl пълната
+                    матрица на офертите.
+      categories    редица категория по product_id
+
+    Връща DataFrame, индексиран по категория, с колони:
+      n_obs       брой двойки продукт и седмица с промоционална цена
+      n_products  брой различни продукти с поне една промоция
+      min, max    най-малката и най-голямата отстъпка в проценти
+      median      медианната отстъпка
+      mean        средната отстъпка
+      std         стандартното отклонение на отстъпката
+
+    Отстъпката е (1 − промоционална цена / редовна цена) × 100, като и
+    двете цени са от едно и също седмично наблюдение. Промоционалната
+    цена и тук не участва в никакъв индекс, а се описва самостоятелно.
+    Продуктите, изключени от панела заради смяна на търговската
+    единица, не участват, защото тяхната „отстъпка“ всъщност сравнява
+    цени на различни единици.
+    """
+    if promo_prices.empty or regular.empty:
+        return pd.DataFrame(columns=DISCOUNT_COLUMNS)
+
+    promo = promo_prices.reindex(index=regular.index, columns=regular.columns)
+    discount = (1 - promo / regular) * 100
+    rows, cols = np.nonzero(discount.notna().to_numpy())
+    values = pd.DataFrame({
+        "product_id": discount.columns[cols],
+        "discount": discount.to_numpy()[rows, cols],
+    })
+    if values.empty:
+        return pd.DataFrame(columns=DISCOUNT_COLUMNS)
+    values["category"] = values["product_id"].map(categories).fillna("Без категория")
+
+    def summarize(part: pd.DataFrame) -> dict:
+        d = part["discount"]
+        return {
+            "n_obs": len(d),
+            "n_products": part["product_id"].nunique(),
+            "min": d.min(),
+            "median": d.median(),
+            "mean": d.mean(),
+            "max": d.max(),
+            "std": d.std(ddof=1) if len(d) > 1 else np.nan,
+        }
+
+    rows_by_category = {name: summarize(part)
+                        for name, part in values.groupby("category")}
+    out = _with_total(rows_by_category, summarize(values), DISCOUNT_COLUMNS,
+                      sort_by="median")
+    for column in ("n_obs", "n_products"):
+        out[column] = out[column].astype(int)
+    log.info(
+        "Отстъпки: %d промоционални наблюдения, медиана %.1f%%.",
+        int(out.loc[TOTAL_LABEL, "n_obs"]), out.loc[TOTAL_LABEL, "median"],
+    )
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Категориите във времето
+# ---------------------------------------------------------------------------
+# Методологичен контекст: category_change свежда всяка категория до
+# едно число, изменението от първата до последната седмица. То не
+# показва дали движението е равномерно, дали е станало с една стъпка
+# или се е обърнало по пътя. Хронологичният ред по категории отговаря
+# на тези въпроси и позволява категориите да се сравняват седмица по
+# седмица. Особено показателен е за пресните плодове и зеленчуци, чиито
+# цени следват сезона, докато пакетираните стоки се движат рядко и на
+# стъпки. Доверителната ивица се изчислява поотделно за всяка категория
+# по същия метод като ивицата на общия индекс, така че малките
+# категории не се тълкуват прибързано.
+
+
+def category_trends(
+    panel: pd.DataFrame,
+    categories: pd.Series,
+    n_boot: int = 0,
+    level: float = 0.95,
+    seed: int = BOOTSTRAP_SEED,
+) -> pd.DataFrame:
+    """
+    Индекс на Jevons по категории за всяка седмица, с доверителна ивица.
+
+    Параметри:
+      panel       широка матрица седмици × продукти от balanced_panel за
+                  ЕДНА платформа
+      categories  редица категория по product_id
+      n_boot      брой повторни извадки за ивицата. При 0 (по
+                  подразбиране) ивица не се изчислява.
+      level       доверително ниво на ивицата
+      seed        зърно на генератора, за възпроизводимост
+
+    Връща "дълга" таблица с колони:
+      week           седмицата
+      category       категорията
+      index_value    стойността на категорийния индекс (база 100 при
+                     първата седмица), същата като в category_index
+      products_used  брой продукти от категорията с цена през седмицата
+      ci_low,        границите на доверителната ивица, само при
+      ci_high        n_boot > 0
+
+    Ивицата на всяка категория е резултатът на basket_index_ci,
+    приложена само към продуктите на тази категория. Така двата
+    показателя използват една и съща формула и стойностите им остават
+    пряко съпоставими с ивицата на общия индекс.
+    """
+    cols = ["week", "category", "index_value", "products_used"]
+    if panel.empty:
+        return pd.DataFrame(columns=cols)
+
+    index_by_category = category_index(panel, categories)
+    groups = categories.reindex(panel.columns).fillna("Без категория")
+    parts = []
+    for category in index_by_category.columns:
+        members = groups.index[groups == category]
+        sub = panel[members]
+        part = pd.DataFrame({
+            "week": list(sub.index),
+            "category": category,
+            "index_value": index_by_category[category].to_numpy(dtype=float),
+            "products_used": sub.notna().sum(axis=1).to_numpy(dtype=int),
+        })
+        if n_boot > 0:
+            ci = basket_index_ci(sub, n_boot=n_boot, level=level, seed=seed)
+            part["ci_low"] = ci["ci_low"].to_numpy(dtype=float)
+            part["ci_high"] = ci["ci_high"].to_numpy(dtype=float)
+        parts.append(part)
+    return pd.concat(parts, ignore_index=True)
+
+
+# ---------------------------------------------------------------------------
+# Месечно изменение за сравнение с официалната статистика
+# ---------------------------------------------------------------------------
+# Методологичен контекст: НСИ публикува индекса на потребителските цени
+# (ИПЦ) и хармонизирания индекс (ХИПЦ) по месеци, като месечното
+# изменение сравнява средните цени през два последователни месеца.
+# Кошничният индекс на системата е седмичен, затова за сравнението
+# седмичните стойности се осредняват в рамките на всеки месец по същия
+# принцип. Месецът на седмицата се определя от датата на действителното
+# извличане, а не от понеделника на седмицата. Пример за това е
+# седмицата от 31.08.2026 г., чието извличане е на 02.09.2026 г. и
+# затова принадлежи на септември.
+#
+# Сравнението е ориентировъчно и не очаква съвпадение. Индексът на
+# системата следи само редовните цени в един онлайн магазин без
+# тегла, докато официалният индекс обхваща всички търговски канали,
+# включва промоционалните цени и претегля продуктите по разходите на
+# домакинствата.
+
+MIN_WEEKS_PER_MONTH = 3
+
+
+def monthly_index_change(
+    index: pd.DataFrame,
+    calendar: pd.DataFrame,
+    min_weeks: int = MIN_WEEKS_PER_MONTH,
+    ongoing: bool = True,
+) -> pd.DataFrame:
+    """
+    Месечна средна стойност на кошничния индекс и изменението ѝ спрямо
+    предходния месец.
+
+    Параметри:
+      index      резултатът от basket_index (седмица → index_value)
+      calendar   резултатът от collection_calendar за същата платформа.
+                 От него се взема датата на последното извличане през
+                 седмицата, която определя месеца.
+      min_weeks  минимален брой седмични стойности, за да се смята
+                 месецът за пълен. По подразбиране 3, тоест повече от
+                 половината месец.
+      ongoing    дали събирането на платформата продължава. При
+                 приключило събиране, каквото е това на T-Market,
+                 последният месец се оценява само по броя седмици.
+
+    Връща DataFrame, индексиран по месец във вида „ГГГГ-ММ“, с колони:
+      n_weeks     брой седмични стойности в месеца
+      index_mean  средната стойност на индекса през месеца
+      complete    дали месецът има поне min_weeks седмични стойности
+      change_pct  изменението на средната спрямо предходния календарен
+                  месец в проценти. Изчислява се само когато и двата
+                  месеца са пълни, иначе остава празно.
+
+    Непълният месец не се сравнява, защото средната му стойност стъпва
+    на една или две седмици и не е съпоставима с месечната средна на
+    официалната статистика. Такъв е обикновено първият месец, ако
+    събирането е започнало в края му. Докато събирането продължава,
+    последният месец се смята за непълен и когато вече има min_weeks
+    стойности, но поредното седмично извличане също би попаднало в
+    него, тоест месецът още не е приключил. Иначе седмичното
+    изпълнение би сравнявало средната на половин месец с пълния
+    предходен месец.
+    """
+    cols = ["n_weeks", "index_mean", "complete", "change_pct"]
+    if index.empty:
+        return pd.DataFrame(columns=cols)
+
+    days = pd.Series(
+        [calendar.loc[week, "last_day"] if week in calendar.index else week
+         for week in index.index],
+        index=index.index,
+    )
+    stamps = pd.to_datetime(days.to_numpy())
+    months = pd.PeriodIndex(stamps, freq="M")
+    grouped = index["index_value"].groupby(months)
+    out = pd.DataFrame({
+        "n_weeks": grouped.size(),
+        "index_mean": grouped.mean(),
+    }).sort_index()
+    out["complete"] = out["n_weeks"] >= min_weeks
+    following = pd.Period(stamps.max() + pd.Timedelta(days=7), freq="M")
+    if ongoing and following == out.index[-1]:
+        out.loc[out.index[-1], "complete"] = False
+
+    previous_mean = out["index_mean"].shift(1)
+    previous_complete = out["complete"].shift(1, fill_value=False)
+    consecutive = pd.Series(
+        [i > 0 and out.index[i] - 1 == out.index[i - 1]
+         for i in range(len(out))],
+        index=out.index,
+    )
+    comparable = consecutive & out["complete"] & previous_complete
+    out["change_pct"] = np.where(
+        comparable, (out["index_mean"] / previous_mean - 1) * 100, np.nan)
+    out.index = out.index.strftime("%Y-%m")
+    out.index.name = "month"
+    return out[cols]
+
+
+def annualized_change(index: pd.DataFrame) -> float:
+    """
+    Изменението на индекса от първата до последната седмица, приведено
+    към година.
+
+    Формулата е (I_последна / I_първа) ^ (52 / броя изминали седмици) − 1,
+    в проценти. Броят седмици се изчислява от датите, а не от броя
+    редове, така че липсваща седмица не скъсява периода. Показателят
+    служи единствено за сравнение с годишната инфлация на НСИ и не е
+    прогноза, защото предполага, че средният седмичен темп се запазва
+    през цялата година.
+    """
+    if len(index) < 2:
+        return float("nan")
+    first, last = index["index_value"].iloc[0], index["index_value"].iloc[-1]
+    weeks = (pd.Timestamp(index.index[-1]) - pd.Timestamp(index.index[0])).days / 7
+    if weeks <= 0:
+        return float("nan")
+    return ((last / first) ** (52 / weeks) - 1) * 100

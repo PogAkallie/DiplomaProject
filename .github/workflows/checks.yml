@@ -5,6 +5,7 @@ on:
     paths:
       - 'analysis/**'
       - 'database/**'
+      - 'requirements-analysis.txt'
       - '.github/workflows/checks.yml'
   workflow_dispatch:
 
@@ -47,3 +48,27 @@ jobs:
 
       - name: Run check_assortment
         run: python analysis/check_assortment.py
+
+      - name: Run check_category_index
+        run: python analysis/check_category_index.py
+
+      - name: Run check_chained_index
+        run: python analysis/check_chained_index.py
+
+      - name: Run check_change_profile
+        run: python analysis/check_change_profile.py
+
+      - name: Run check_robustness
+        run: python analysis/check_robustness.py
+
+      - name: Run check_statistics
+        run: python analysis/check_statistics.py
+
+      - name: Run check_category_trends
+        run: python analysis/check_category_trends.py
+
+      - name: Run check_model
+        run: python analysis/check_model.py
+
+      - name: Run check_monthly
+        run: python analysis/check_monthly.py

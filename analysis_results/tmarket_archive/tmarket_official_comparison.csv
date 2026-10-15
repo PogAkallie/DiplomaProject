@@ -1,0 +1,4 @@
+﻿month;n_weeks;index_mean;complete;change_pct;cpi_food_mom;hicp_food_mom;cpi_food_yoy;hicp_food_yoy;cpi_all_mom;hicp_all_mom;cpi_all_yoy;hicp_all_yoy;release;source
+2026-04;1;100,0000;False;;;;;;;;;;;
+2026-05;5;100,0209;True;;-0,4000;-0,5000;4,4000;4,0000;0,0000;0,3000;6,9000;6,3000;окончателни данни;https://www.nsi.bg/file/36159/inflaciya_i_indeksi_na_potrebitelskite_ceni.pdf
+2026-06;4;100,0567;True;0,0358;-1,9000;-1,5000;2,4000;2,3000;-0,9000;-0,5000;5,4000;5,2000;окончателни данни;https://www.nsi.bg/file/36888/inflaciya_i_indeksi_na_potrebitelskite_ceni.pdf
