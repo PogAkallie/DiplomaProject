@@ -1,33 +1,24 @@
 """
-cleaner.py
-Нормализира скрейпнати данни преди валидация и запис в БД.
+Нормализира скрейпнати данни преди валидация и запис в базата
 
-Ред на pipeline-а:
-    scraper  ->  cleaner  ->  validator  ->  loader  ->  БД
+scraper  ->  cleaner  ->  validator  ->  loader  ->  БД
 
 Правила:
   - Премахва излишни интервали от текстови полета.
   - Нормализира цени от всякакъв формат към float  (1 999,99 → 1999.99).
   - Стандартизира валутата към код с главни букви     (bgn -> BGN, лв -> BGN, € -> EUR).
-  - Никога не хвърля изключение - при невъзможност връща None за съответното поле.
 """
 
 import re
 
-# Таблица за разпознаване на валута
-
 _CURRENCY_MAP = {
-    # BGN
     "bgn": "BGN", "лв": "BGN", "lv": "BGN", "лева": "BGN",
-    # EUR
     "eur": "EUR", "€": "EUR", "euro": "EUR", "евро": "EUR",
-    # USD
     "usd": "USD", "$": "USD", "долар": "USD",
-    # GBP
     "gbp": "GBP", "£": "GBP",
 }
 
-# Regex: засича число от вида 1 999,99 / 1.999,99 / 1,999.99 / 1999.99 / 1,99
+# засича число от вида 1 999,99 / 1.999,99 / 1,999.99 / 1999.99 / 1,99
 _PRICE_RE = re.compile(
     r"""
     (\d{1,3}(?:[\s.,]\d{3})+(?:[.,]\d{1,2})?    # с хиляден разделител 
@@ -35,9 +26,6 @@ _PRICE_RE = re.compile(
     """,
     re.VERBOSE,
 )
-
-
-# Помощни функции
 
 def _clean_str(value) -> str | None:
     """Премахва водещи/следващи интервали и колапсира вътрешните."""
@@ -49,15 +37,12 @@ def _clean_str(value) -> str | None:
 
 def _normalize_price(value) -> float | None:
     """
-    Нормализира цена от произволен формат към float.
-
-    Поддържа:
-      "1 999,99"  → 1999.99
-      "1.999,99"  → 1999.99
-      "1,999.99"  → 1999.99
-      "1999.99"   → 1999.99
-      "1,99"      → 1.99
-      19.99       → 19.99 
+      "1 999,99"  - 1999.99
+      "1.999,99"  - 1999.99
+      "1,999.99"  - 1999.99
+      "1999.99"   - 1999.99
+      "1,99"      - 1.99
+      19.99       - 19.99 
     """
     if value is None:
         return None
@@ -100,7 +85,7 @@ def _normalize_price(value) -> float | None:
         else:
             raw = raw.replace(".", "")    # хилядна: 1.999 -> 1999
 
-    raw = raw.replace(" ", "")  # премахва хиляден интервал: "1 999.99" → "1999.99"
+    raw = raw.replace(" ", "")  # премахва хиляден интервал: "1 999.99" - "1999.99"
     try:
         return float(raw)
     except ValueError:
@@ -108,33 +93,15 @@ def _normalize_price(value) -> float | None:
 
 
 def _normalize_currency(value) -> str | None:
-    """
-    Нормализира валутния символ/код към стандартен ISO код.
+    #Нормализира валутния символ/код към стандартен ISO код.
 
-    "bgn" -> "BGN", "лв" -> "BGN", "€"  -> "EUR", None -> None
-    """
     if value is None:
         return None
-    # rstrip(".") премахва крайни точки ("лв." -> "лв", "ЛВ." -> "лв"),
+    # rstrip(".") премахва крайни точки ("лв." -> "лв")
     key = str(value).strip().lower().rstrip(".")
     return _CURRENCY_MAP.get(key, str(value).strip().upper() or None)
 
 def clean_product(data: dict) -> dict:
-    """
-    Нормализира dict с данни за продукт.
-
-    Входни полета:  name, category, product_url, source_site
-    Изходни полета: същите, нормализирани
-
-    Пример:
-        clean_product({
-            "name": "  Мляко   3.6%  ",
-            "category": "  Млечни продукти  ",
-            "product_url": "https://example.com/p/1",
-            "source_site": "example",
-        })
-        # -> {"name": "Мляко 3.6%", "category": "Млечни продукти", ...}
-    """
     return {
         "name":        _clean_str(data.get("name")),
         "category":    _clean_str(data.get("category")),
@@ -144,28 +111,11 @@ def clean_product(data: dict) -> dict:
 
 
 def clean_price(data: dict) -> dict:
-    """
-    Нормализира dict с ценови данни.
-
-    Входни полета:  price_regular, price_discount, currency
-    Изходни полета: същите, нормализирани
-
-    Пример:
-        clean_price({
-            "price_regular":  "1 999,99 лв",
-            "price_discount": "1.499,00",
-            "currency": "лв",
-        })
-        # -> {"price_regular": 1999.99, "price_discount": 1499.0, "currency": "BGN"}
-    """
     return {
         "price_regular":  _normalize_price(data.get("price_regular")),
         "price_discount": _normalize_price(data.get("price_discount")),
         "currency":       _normalize_currency(data.get("currency")),
     }
-
-
-# тест
 
 if __name__ == "__main__":
     print("=== Тест на cleaner.py ===\n")

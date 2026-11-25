@@ -45,10 +45,10 @@ def check(name: str, condition: bool) -> None:
 def build_control_matrix() -> pd.DataFrame:
     """
     Матрица 10 седмици × 4 продукта с контролирани дялове:
-      101 — 10/10 седмици (100%)
-      102 —  9/10 седмици (90%, липсва седмица 4)
-      103 —  8/10 седмици (80%, липсват седмици 1 и 7)
-      104 —  5/10 седмици (50%, появява се от седмица 6)
+      101 - 10/10 седмици (100%)
+      102 -  9/10 седмици (90%, липсва седмица 4)
+      103 -  8/10 седмици (80%, липсват седмици 1 и 7)
+      104 -  5/10 седмици (50%, появява се от седмица 6)
     """
     weeks = [date(2026, 2, 2) + timedelta(weeks=i) for i in range(10)]
     m = pd.DataFrame(index=pd.Index(weeks, name="week"))
@@ -106,12 +106,12 @@ def main() -> int:
     check("дяловете съответстват на бройките",
           (sens["share_kept"] == sens["products_kept"] / 4).all())
 
-    print("Проверка 5: цялостно — панел за всяка платформа поотделно")
+    print("Проверка 5: цялостно - панел за всяка платформа поотделно")
     tmp_dir = tempfile.mkdtemp(prefix="check_panel_")
     control_db = str(Path(tmp_dir) / "control.db")
     build_control_db(control_db)
 
-    # tmarket: собствен календар от 4 активни седмици → dom продуктът
+    # tmarket: собствен календар от 4 активни седмици - dom продуктът
     # има пълно присъствие спрямо НЕГО (heuristic е изключен от достъпа)
     obs_tm = data_access.load_price_observations(control_db, sources=["tmarket"])
     matrix_tm = transform.weekly_price_matrix(
@@ -122,7 +122,7 @@ def main() -> int:
     check("продуктът на tmarket има присъствие 100% спрямо своя календар",
           cov_tm.round(2).to_dict() == {5: 1.0})
 
-    # lidl + ebag: 8 седмици, всички продукти пълни → панел = матрица
+    # lidl + ebag: 8 седмици, всички продукти пълни - панел = матрица
     obs_le = data_access.load_price_observations(
         control_db, sources=["lidl", "ebag"])
     matrix_le = transform.weekly_price_matrix(

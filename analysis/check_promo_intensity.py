@@ -93,7 +93,7 @@ def main() -> int:
     check("празен панел връща празен резултат",
           transform.promo_intensity(flags, pd.DataFrame()).empty)
 
-    print("Проверка 4: цялостно — контролна база до интензивност")
+    print("Проверка 4: цялостно - контролна база до интензивност")
     tmp_dir = Path(tempfile.mkdtemp(prefix="check_promo_"))
     control_db = str(tmp_dir / "control.db")
     build_control_db(control_db)
@@ -124,7 +124,7 @@ def main() -> int:
           and np.allclose(out_eb.loc[out_eb["n_promo"] > 0,
                                      "share_promo"], 0.5))
 
-    print("Проверка 5: фигура — валиден PNG и легенда извън полето")
+    print("Проверка 5: фигура - валиден PNG и легенда извън полето")
     overlap_result = {}
     orig_save = charts._save
 

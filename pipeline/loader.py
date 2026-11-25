@@ -1,12 +1,3 @@
-"""
-loader.py
-Отговаря за всички операции с БД - създаване на таблици, четене и запис.
-
-Ред на pipeline-а:
-    scraper  ->  cleaner  ->  validator  ->  loader  ->  БД
-
-Получава само вече почистени и валидирани данни.
-"""
 
 import sqlite3
 import logging
@@ -60,19 +51,7 @@ def insert_price_history(
     currency: str = "EUR",
     extraction_level: str = "dom",
 ) -> None:
-    """
-    Добавя запис в price_history.
 
-    scraped_at се генерира тук в UTC 
-
-    extraction_level пази произхода на записа ('json'/'dom'/'heuristic'/'api')
-
-    Ако вече има запис за същия продукт на същата дата се пропуска,
-    за да се избегнат дубликати. Дедупликацията
-    се налага от уникалния индекс idx_price_unique_day в схемата
-    (product_id + календарен ден) 
-    INSERT OR IGNORE я задейства
-    """
     scraped_at = datetime.now(timezone.utc).isoformat()
 
     cursor.execute(

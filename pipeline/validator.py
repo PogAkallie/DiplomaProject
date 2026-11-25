@@ -1,12 +1,5 @@
-"""
-validator.py
-Валидира скрейпнати данни преди вмъкване в таблиците
-Връща dict {field: message} където празен dict означава, че всичко е наред
-"""
 
 from urllib.parse import urlparse
-
-# Помощни функции
 
 def _is_valid_url(url: str) -> bool:
     """Проверява дали URL-ът има схема (http/https) и мрежов адрес"""
@@ -28,14 +21,8 @@ def _is_non_negative_number(value) -> bool:
         return False
 
 
-# Валидатор за `products`
-
 def validate_product(data: dict) -> dict:
-    """
-    Валидира извлечени данни за продукт
-    Задължителни (които идват от сайта): name, product_url, source_site
-    Незадължителни: category
-    """
+
     errors = {}
 
     # name
@@ -57,7 +44,7 @@ def validate_product(data: dict) -> dict:
     if not source_site or not str(source_site).strip():
         errors["source_site"] = "Required field 'source_site' is missing or empty."
 
-    #category (незадължително, но ако е подадено не трябва да е само whitespace)
+    #category (незадължително, ако е подадено не трябва да е само whitespace)
     category = data.get("category")
     if category is not None and not str(category).strip():
         errors["category"] = "Field 'category' is provided but empty."
@@ -68,18 +55,6 @@ def validate_product(data: dict) -> dict:
 # Валидатор за `price_history`
 
 def validate_price_history(data: dict) -> dict:
-    """
-    Валидира извлечени ценови данни
-
-    Валидирани полета (идват от сайта):
-      - price_regular   — незадължително, но поне едно от двете трябва да присъства
-      - price_discount  — незадължително
-      - currency        — незадължително, ако е подадено не трябва да е празно
-
-      - Поне едно от price_regular / price_discount трябва да е подадено.
-      - И двете цени трябва да са неотрицателни числа, ако са подадени.
-      - price_discount не може да е по-висока от price_regular, ако и двете присъстват.
-    """
     errors = {}
 
     # currency (незадължително, но ако липсва, скрейпърът ползва default)
@@ -107,7 +82,7 @@ def validate_price_history(data: dict) -> dict:
     if not has_regular and not has_discount:
         errors["price"] = "At least one of 'price_regular' or 'price_discount' must be provided."
 
-    # отстъпката не може да надвишава редовната цена
+    # отстъпката не може да превишава редовната цена
     if (
         has_regular
         and has_discount
@@ -126,14 +101,6 @@ def validate_price_history(data: dict) -> dict:
 # валидира и двата обекта наведнъж
 
 def validate_scrape_result(product_data: dict, price_data: dict) -> dict:
-    """
-    Валидира продукт и цена заедно.
-
-    Връща обединен dict с грешки по секции:
-      { "product": {...}, "price_history": {...} }
-
-    Ако резултатът е празен dict - данните са готови за запис в БД.
-    """
     result = {}
 
     product_errors = validate_product(product_data)
@@ -147,7 +114,7 @@ def validate_scrape_result(product_data: dict, price_data: dict) -> dict:
     return result
 
 
-# Тест при директно стартиране
+# Тест
 
 if __name__ == "__main__":
     print("=== Тест на validator.py ===\n")

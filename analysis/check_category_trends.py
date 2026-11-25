@@ -124,7 +124,7 @@ def main() -> int:
     check("празен панел връща празна таблица без грешка",
           transform.category_trends(pd.DataFrame(), categories).empty)
 
-    print("Проверка 5: фигура — графика на категория, ред и обща скала")
+    print("Проверка 5: фигура - графика на категория, ред и обща скала")
     order = ["Млечни и яйца", "Напитки", "Без категория"]
     probe = {}
     orig_save = charts._save

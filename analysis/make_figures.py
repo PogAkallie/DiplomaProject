@@ -63,7 +63,7 @@ make_figures.py
       идентично съдържание и подвеждаща дата. По-старите папки се
       запазват като хронологичен архив за сравнение между седмиците.
 
-Подборът на продуктите е ръчен и предварително мотивиран:
+Подборът на продуктите е ръчен:
   - основни стоки (TMARKET_STAPLES, EBAG_STAPLES): представителни
     стоки с пълно присъствие през всички седмици. При двете платформи
     са подбрани едни и същи видове стоки (прясно мляко, яйца, ориз,
@@ -119,8 +119,7 @@ from analysis.charts import fmt_number, fmt_period
 
 log = logging.getLogger(__name__)
 
-# Корен на архива с резултати — производен път по същата логика като
-# DB_NAME в database.py и FIGURES_DIR в charts.py.
+# Корен на архива с резултати
 RESULTS_DIR = Path(__file__).resolve().parent.parent / "analysis_results"
 
 NAMES = {"tmarket": "T-Market", "ebag": "eBag", "lidl": "Lidl"}
@@ -1120,7 +1119,7 @@ def fig_lidl_basket_index(data: PlatformData, output_dir: Path) -> Path:
     chained = transform.chained_basket_index(data.matrix, min_overlap=MIN_OVERLAP)
     continuity = transform.assortment_continuity(data.matrix)
 
-    # Брой съпоставени двойки и колко от тях са с променена цена — за
+    # Брой съпоставени двойки и колко от тях са с променена цена - за
     # подзаглавието. Изчислението повтаря дефиницията на връзката в
     # chained_basket_index (наличие в две последователни седмици).
     current, previous = data.matrix, data.matrix.shift(1)

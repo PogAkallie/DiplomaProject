@@ -4,15 +4,15 @@ check_transform.py
 
 Първата част проверява трансформациите върху ръчно построени данни с
 предвидими гранични случаи:
-  - две наблюдения за един продукт в ЕДНА седмица (различни дни) —
+  - две наблюдения за един продукт в ЕДНА седмица (различни дни) - 
     трябва да остане последното по време;
-  - наблюдение без редовна цена — трябва да се изключи с журнално
+  - наблюдение без редовна цена - трябва да се изключи с журнално
     предупреждение;
-  - пропусната седмица — трябва да остане празнина (NaN в матрицата),
+  - пропусната седмица - трябва да остане празнина (NaN в матрицата),
     а не да се запълва;
-  - наблюдение в неделя и наблюдение в понеделник — трябва да попаднат
+  - наблюдение в неделя и наблюдение в понеделник - трябва да попаднат
     в РАЗЛИЧНИ ISO седмици;
-  - преименуван продукт — метаданните трябва да носят последното име.
+  - преименуван продукт - метаданните трябва да носят последното име.
 
 Втората част е цялостна: контролната база от check_data_access се
 прекарва през data_access → transform, за да се потвърди, че двата
@@ -51,7 +51,7 @@ def build_edge_case_frame() -> pd.DataFrame:
     """Ръчно построени наблюдения с граничните случаи от заглавието."""
     rows = [
         # product 1: две наблюдения в СЪЩАТА ISO седмица (пон. 2 март и
-        # четв. 5 март 2026) — да остане второто (2.30)
+        # четв. 5 март 2026) - да остане второто (2.30)
         dict(product_id=1, name="Мляко", category="Млечни",
              source_site="lidl", price_regular=2.20, price_discount=None,
              currency="EUR", extraction_level="json",
@@ -65,7 +65,7 @@ def build_edge_case_frame() -> pd.DataFrame:
              source_site="lidl", price_regular=2.35, price_discount=None,
              currency="EUR", extraction_level="json",
              scraped_at=ts(2026, 3, 16)),
-        # product 2: наблюдение БЕЗ редовна цена (само промоционална) —
+        # product 2: наблюдение БЕЗ редовна цена (само промоционална) -
         # валидаторът допуска такъв запис, редовата серия го изключва
         dict(product_id=2, name="Кафе", category="Кафе",
              source_site="ebag", price_regular=None, price_discount=4.99,
@@ -75,7 +75,7 @@ def build_edge_case_frame() -> pd.DataFrame:
              source_site="ebag", price_regular=5.49, price_discount=None,
              currency="EUR", extraction_level="api",
              scraped_at=ts(2026, 3, 9)),
-        # product 3: неделя 8 март и понеделник 9 март — РАЗЛИЧНИ ISO
+        # product 3: неделя 8 март и понеделник 9 март - РАЗЛИЧНИ ISO
         # седмици (2 март и 9 март)
         dict(product_id=3, name="Яйца M", category="Млечни",
              source_site="ebag", price_regular=3.20, price_discount=None,
@@ -138,7 +138,7 @@ def main() -> int:
     check("преименуваният продукт носи последното име ('Яйца L')",
           meta.loc[3, "name"] == "Яйца L")
 
-    print("Проверка 5: цялостно — контролна база → data_access → transform")
+    print("Проверка 5: цялостно - контролна база → data_access → transform")
     tmp_dir = tempfile.mkdtemp(prefix="check_transform_")
     control_db = str(Path(tmp_dir) / "control.db")
     build_control_db(control_db)

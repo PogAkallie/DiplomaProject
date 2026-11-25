@@ -45,7 +45,7 @@ def check(name: str, condition: bool) -> None:
 def build_control_db(path: str) -> None:
     """Създава контролна база с реалната схема и контролни данни."""
     # Пренасочваме DB_NAME еднократно, за да използваме оригиналната
-    # create_tables — така схемата на контролната база е гарантирано
+    # create_tables - така схемата на контролната база е гарантирано
     # идентична с продукционната, без копиране на SQL.
     original = db_module.DB_NAME
     db_module.DB_NAME = path
@@ -77,15 +77,15 @@ def build_control_db(path: str) -> None:
     rows = []
     for week in range(8):
         ts = (start + timedelta(weeks=week)).isoformat()
-        # lidl — ниво json; млякото поскъпва, кафето е с промоция в
+        # lidl - ниво json; млякото поскъпва, кафето е с промоция в
         # седмици 2 и 3
         rows.append((1, 2.10 + 0.05 * week, None, "EUR", "json", ts))
         promo = 4.99 if week in (2, 3) else None
         rows.append((2, 5.49, promo, "EUR", "json", ts))
-        # ebag — ниво api
+        # ebag - ниво api
         rows.append((3, 3.20 + 0.02 * week, None, "EUR", "api", ts))
         rows.append((4, 3.80, 3.50 if week == 5 else None, "EUR", "api", ts))
-        # tmarket — прекъсната история: данни само до седмица 3 вкл.,
+        # tmarket - прекъсната история: данни само до седмица 3 вкл.,
         # хлябът е dom, захарта е heuristic (за проверка на филтъра)
         if week <= 3:
             rows.append((5, 1.45 + 0.03 * week, None, "EUR", "dom", ts))

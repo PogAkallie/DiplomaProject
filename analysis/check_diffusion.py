@@ -100,12 +100,12 @@ def main() -> int:
     check("панел с една седмица също връща празен резултат",
           one_week.empty)
 
-    print("Проверка 4: цялостно — контролна база до дифузия")
+    print("Проверка 4: цялостно - контролна база до дифузия")
     tmp_dir = Path(tempfile.mkdtemp(prefix="check_diffusion_"))
     control_db = str(tmp_dir / "control.db")
     build_control_db(control_db)
 
-    # lidl: млякото поскъпва всяка седмица, кафето е неподвижно →
+    # lidl: млякото поскъпва всяка седмица, кафето е неподвижно -
     # всяка седмица 1 нагоре и 1 без промяна при 2 съпоставими.
     obs = data_access.load_price_observations(control_db, sources=["lidl"])
     panel_l, _ = transform.balanced_panel(
@@ -119,7 +119,6 @@ def main() -> int:
     check("lidl: делът на поскъпналите е точно 0,5 навсякъде",
           np.allclose(diff_l["share_up"], 0.5))
 
-    # ebag: яйцата поскъпват всяка седмица, олиото е неподвижно.
     obs_eb = data_access.load_price_observations(control_db, sources=["ebag"])
     panel_eb, _ = transform.balanced_panel(
         transform.weekly_price_matrix(transform.weekly_regular_prices(obs_eb)))
@@ -128,7 +127,7 @@ def main() -> int:
           (diff_eb["n_up"] == 1).all()
           and np.allclose(diff_eb["share_up"], 0.5))
 
-    print("Проверка 5: фигура — валиден PNG и легенда извън полето")
+    print("Проверка 5: фигура - валиден PNG и легенда извън полето")
     overlap_result = {}
     orig_save = charts._save
 

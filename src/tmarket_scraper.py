@@ -11,17 +11,13 @@ from pipeline.validator import validate_product, validate_price_history
 from pipeline.loader import save_product_with_price
 from database.database import get_connection, create_tables
 
-# Конфигурация
 BASE_URL = "https://tmarketonline.bg"
 SOURCE_SITE = "tmarket"
 
-# Директория за HTML snapshot-и при непознати структури
 SNAPSHOT_DIR = Path("html_snapshots")
 
-# Rate limiting - минимална пауза между заявки (секунди)
 REQUEST_DELAY = 2.0
 
-# Retry конфигурация
 MAX_PAGE_RETRIES = 3
 
 log = logging.getLogger(__name__)
@@ -37,14 +33,7 @@ CATEGORIES = {
     "Напитки": "napitki",
 }
 
-# Конфигурация на селекторите - единственото място, което се редактира
-# при промяна на HTML структурата на сайта.
-
-# Всяко поле е списък от селектори. Пробват се по ред - използва се
-# първият, който върне резултат.
-
 SELECTORS = {
-    # Контейнер за един продукт
     "product_card": [
         "div._product",
         "div.product-card",
@@ -52,7 +41,6 @@ SELECTORS = {
         "[data-product]",
     ],
 
-    # Линк с името на продукта
     "product_name_link": [
         "h3._product-name-tag a",
         "h2._product-name-tag a",
@@ -61,33 +49,23 @@ SELECTORS = {
         "a[href*='/product/']",
     ],
 
-    # Цената се извлича от текста на контейнера чрез parse_eur (числото
-    # преди първия знак €), за да работи и за двете структури на T-Market:
-    #   - с намаление: <span class="_product-price-compare"> + <del class="_product-price-old">
-    #     (вътре bgn2eur-primary/secondary спанове)
-    #   - без намаление: <span class="price">2,67 € / 5,22 лв.</span>
-
-    # Стара (зачеркната) цена при намаление — целият <del> контейнер
     "old_price": [
         "del._product-price-old",
         "._product-price-old",
         "del.price-old",
     ],
 
-    # Намалена (текуща) цена при намаление — compare контейнерът
     "discount_price": [
         "._product-price-compare",
         ".price-discount",
     ],
 
-    # Цена без намаление — вътрешният ценови контейнер (единствена цена)
     "price_inner": [
         "._product-price:not(.has-discount) ._product-price-inner",
         "._product-price-inner",
         "._product-price",
     ],
 
-    # Бутон "приемам бисквитките"
     "cookie_accept": [
         "button.js-cookies-accept",
         "button#accept-cookies",
@@ -95,26 +73,19 @@ SELECTORS = {
         ".cookie-accept",
     ],
 
-    # Loader контейнер (изчаква се да изчезне)
     "loader": [
         "div.js-loading-products.loader-container",
         "div.loading-overlay",
         ".loader",
     ],
 
-    # Бутон "следваща страница"
-    # Само селектори с :not(.disabled) - широки selector-и без тази guard
-    # мачват елементи дори на последна страница и причиняват безкраен цикъл!
     "next_page": [
         "li.next:not(.disabled) a",
         "li.page-item.next:not(.disabled) a",
     ],
 }
 
-# Помощни функции
-
 def query_first(element, selector_list):
-    """Пробва селекторите по ред и връща първия намерен елемент или None."""
     for selector in selector_list:
         try:
             el = element.query_selector(selector)
@@ -125,11 +96,6 @@ def query_first(element, selector_list):
     return None
 
 def get_product_url(product) -> str | None:
-    """
-    Извлича продуктовия URL от картата - ключ за дедупликация в рамките
-    на едно пускане. Използва същия източник като parse_product_dom
-    (href на линка с името), за да съвпада с product_url в базата.
-    """
     name_el = query_first(product, SELECTORS["product_name_link"])
     if not name_el:
         return None
@@ -139,14 +105,6 @@ def get_product_url(product) -> str | None:
     return urljoin(BASE_URL, href)
 
 def parse_eur(text: str | None) -> float | None:
-    """
-    Извлича стойността в EUR от ценови текст. EUR е числото непосредствено
-    преди първия знак '€'. Работи и за двете структури на T-Market:
-      "1,99 €"               → 1.99   (bgn2eur-primary-currency)
-      "2,67 € / 5,22 лв."    → 2.67   (нова плоска структура span.price)
-      " 2,46 € 4,81 лв. "    → 2.46   (зачеркнат/compare контейнер)
-    Връща None ако няма €, така че никога не улавя левова стойност по грешка.
-    """
     if not text:
         return None
     m = re.search(r"(\d+[.,]\d{2})\s*€", text)
@@ -155,7 +113,6 @@ def parse_eur(text: str | None) -> float | None:
     return None
 
 def save_html_snapshot(html: str, label: str) -> None:
-    """Записва HTML snapshot за по-лесна диагностика при структурни промени."""
     SNAPSHOT_DIR.mkdir(exist_ok=True)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     path = SNAPSHOT_DIR / f"{label}_{timestamp}.html"
@@ -164,20 +121,12 @@ def save_html_snapshot(html: str, label: str) -> None:
 
 
 def rate_limit():
-    """Пауза между заявки за да не натоварваме сървъра."""
     time.sleep(REQUEST_DELAY)
 
 
 def safe_goto(page, url: str, retries: int = MAX_PAGE_RETRIES) -> bool:
-    """
-    Навигира до URL с retry логика при HTTP грешки (403, 429, 503 и т.н.).
-    Връща True при успех, False ако всички опити се провалят.
-    """
     for attempt in range(1, retries + 1):
         try:
-            # domcontentloaded: не чакаме всички ресурси (картинки, скриптове),
-            # а само DOM-а — продуктите се изчакват отделно с wait_for_products.
-            # Паритет с lidl_scraper; default "load" причиняваше излишни timeout-и.
             response = page.goto(url, wait_until="domcontentloaded", timeout=60000)
             if response and response.status >= 400:
                 log.warning(
@@ -185,14 +134,12 @@ def safe_goto(page, url: str, retries: int = MAX_PAGE_RETRIES) -> bool:
                     response.status, url, attempt, retries,
                 )
                 if response.status == 429:
-                    # Rate limited — изчакваме по-дълго
                     wait = REQUEST_DELAY * attempt * 3
                     log.info("Rate limited. Waiting %.0fs…", wait)
                     time.sleep(wait)
                 elif response.status in (502, 503, 504):
                     time.sleep(REQUEST_DELAY * attempt * 2)
                 else:
-                    # 403, 404 и т.н. — няма смисъл да retry-ваме
                     return False
                 continue
             return True
@@ -230,7 +177,6 @@ def wait_for_loader(page):
 
 
 def wait_for_products(page, timeout: int = 30000) -> bool:
-    """Изчаква продуктовите карти. Връща False ако нищо не се зареди."""
     for selector in SELECTORS["product_card"]:
         try:
             page.wait_for_selector(selector, timeout=timeout)
@@ -240,16 +186,10 @@ def wait_for_products(page, timeout: int = 30000) -> bool:
     return False
 
 
-# Парсване на продукт от DOM елемент
 
 def parse_product_dom(product, category_name, cursor):
-    """
-    НИВО 1: Извлича данни от един DOM продуктов елемент.
-    Връща True при успех, False при неуспех.
-    """
     name_el = query_first(product, SELECTORS["product_name_link"])
     if not name_el:
-        # Непознат layout — запазваме snapshot за диагностика
         html = product.inner_html()
         save_html_snapshot(html, "unknown_product_card")
         log.warning("No link found with product name. Snapshot saved.")
@@ -263,11 +203,7 @@ def parse_product_dom(product, category_name, cursor):
 
     product_url = urljoin(BASE_URL, href)
 
-    # Ценова логика (EUR-only)
-    # T-Market показва EUR и BGN заедно; винаги четем само EUR (числото преди
-    # първия €). Продукт с намаление има <del class="_product-price-old"> (стара
-    # = редовна цена) и <span class="_product-price-compare"> (намалена). Иначе
-    # има единствена цена във вътрешния контейнер.
+    # Ценова логика
     old_price_el = query_first(product, SELECTORS["old_price"])
     discount_price_el = query_first(product, SELECTORS["discount_price"])
 
@@ -280,8 +216,6 @@ def parse_product_dom(product, category_name, cursor):
         price_discount = None
 
     if price_regular is None:
-        # Последна мрежа - само EUR (число преди €) върху целия текст на
-        # картата. Никога не улавя левова стойност, дори при двойно обозначаване.
         full_text = product.inner_text()
         m = re.search(r"(\d+[.,]\d{2})\s*€", full_text)
         if m:
@@ -292,16 +226,13 @@ def parse_product_dom(product, category_name, cursor):
         else:
             log.warning("No EUR price found for '%s' (%s)", name, product_url)
 
-    # Sanity check: per-unit price confusion
-    # Per-unit цени (напр. цена/брой при кутия от 30 бонбона) са обикновено
-    # < 10% от основната цена. Ако ratio-то е екстремно малко, най-вероятно
-    # сме извлекли per-unit вместо основна цена - пропускаме за безопасност.
+    # check: per-unit price confusion
     if (price_regular and price_regular > 0
             and price_discount is not None
             and price_discount / price_regular < 0.10):
         log.warning(
             "Suspicious price ratio for '%s': regular=%.2f discount=%.2f "
-            "(%.1f%%) — likely per-unit price confusion. Skipped.",
+            "(%.1f%%) - likely per-unit price confusion. Skipped.",
             name, price_regular, price_discount,
             100 * price_discount / price_regular,
         )
@@ -337,21 +268,12 @@ def parse_product_dom(product, category_name, cursor):
 
 
 def scrape_category_dom(page, cursor, conn, category_name, slug) -> int | None:
-    """
-    НИВО 1: Извлича продукти чрез CSS селектори и DOM парсване.
-
-    Връща:
-      - брой успешни продукти (>0) при нормално извличане
-      - None при пълен провал (няма продуктови карти ИЛИ всички продукти
-        са се провалили на парсване/валидация) - сигнал за Ниво 2 (heuristic)
-    """
     page_num = 1
     total_success = 0
     found_any_products = False
     seen_ids: set[str] = set()
 
     while True:
-        # Retry с увеличаващ се timeout при неуспех
         loaded = False
         for attempt in range(1, MAX_PAGE_RETRIES + 1):
             if wait_for_products(page, timeout=30000 * attempt):
@@ -367,7 +289,6 @@ def scrape_category_dom(page, cursor, conn, category_name, slug) -> int | None:
 
         if not loaded:
             if not found_any_products:
-                # Не сме намерили нито един продукт - падаме на Ниво 3
                 log.warning(
                     "No product cards found for '%s' via DOM - falling back to heuristic.",
                     category_name,
@@ -379,7 +300,6 @@ def scrape_category_dom(page, cursor, conn, category_name, slug) -> int | None:
         found_any_products = True
         wait_for_loader(page)
 
-        # Намираме всички продуктови карти чрез fallback верига
         products = []
         for selector in SELECTORS["product_card"]:
             products = page.query_selector_all(selector)
@@ -391,8 +311,6 @@ def scrape_category_dom(page, cursor, conn, category_name, slug) -> int | None:
         success_count = 0
         skipped_seen = 0
         for product in products:
-            # Пропускаме карти, вече видени в това пускане (повтарящ се блок),
-            # за да не ги парсваме и пробваме за вмъкване многократно.
             product_url = get_product_url(product)
             if product_url and product_url in seen_ids:
                 skipped_seen += 1
@@ -414,7 +332,6 @@ def scrape_category_dom(page, cursor, conn, category_name, slug) -> int | None:
             page_num, new_cards, success_count, skipped_seen,
         )
 
-        # Пагинация
         next_button = query_first(page, SELECTORS["next_page"])
         if next_button:
             parent = next_button.evaluate("el => el.closest('li')?.className || ''")
@@ -440,12 +357,9 @@ def scrape_category_dom(page, cursor, conn, category_name, slug) -> int | None:
             log.error("Error during pagination: %s", e)
             break
 
-    # 0 успешно парснати продукти въпреки наличие на карти на страницата
-    # обикновено означава, че селекторите вътре в картата са остарели -
-    # връщаме None, за да активираме heuristic fallback-а в scrape_category.
     if total_success == 0:
         log.warning(
-            "DOM found cards but parsed 0 products for '%s' — "
+            "DOM found cards but parsed 0 products for '%s' - "
             "falling back to heuristic.",
             category_name,
         )
@@ -454,14 +368,7 @@ def scrape_category_dom(page, cursor, conn, category_name, slug) -> int | None:
     return total_success
 
 # НИВО 2: Heuristic (regex) извличане от суровия HTML
-#
-# Последна мрежа: ако DOM селекторите не работят (напр. при значителна
-# промяна в HTML структурата), сканираме HTML-а за повтарящи се шаблони:
-# линкове към /product/… с цена наблизо.
 
-# Regex за извличане на продуктови линкове с имена.
-# (.*?) + re.DOTALL вместо ([^<]+): реалните сайтове почти винаги влагат
-# <span>/<div> в линка, а [^<]+ спира на първия '<' и не намира нищо.
 PRODUCT_LINK_PATTERN = re.compile(
     r'<a[^>]+href="(/product/[^"]+)"[^>]*>(.*?)</a>',
     re.IGNORECASE | re.DOTALL,
@@ -475,11 +382,6 @@ def _strip_tags(text: str) -> str:
     return re.sub(r"\s+", " ", _TAG_RE.sub(" ", text)).strip()
 
 
-# Regex за цени близо до продукт - САМО EUR.
-# Премахнато е 'лв': при двойното обозначаване (до 08.2026 г.) левовата
-# стойност стои до евровата и regex-ът можеше да я улови и запише като
-# EUR - тиха ~2x грешка в данните. По-добре никаква цена (валидаторът
-# отхвърля записа), отколкото сгрешена.
 NEARBY_PRICE_PATTERN = re.compile(
     r'(\d{1,4}[.,]\d{2})\s*(?:€|EUR)',
     re.IGNORECASE,
@@ -487,10 +389,6 @@ NEARBY_PRICE_PATTERN = re.compile(
 
 
 def scrape_category_heuristic(page, cursor, conn, category_name, slug) -> int:
-    """
-    НИВО 2: Извлича продукти чрез regex анализ на суровия HTML.
-    Търси линкове към /product/... и цени в близост.
-    """
     html = page.content()
     links = PRODUCT_LINK_PATTERN.findall(html)
 
@@ -505,7 +403,6 @@ def scrape_category_heuristic(page, cursor, conn, category_name, slug) -> int:
 
     log.info("[Heuristic] Found %d product links for '%s'", len(links), category_name)
 
-    # Търсим цени в HTML - създаваме карта позиция→цена
     price_matches = list(NEARBY_PRICE_PATTERN.finditer(html))
 
     success = 0
@@ -518,7 +415,6 @@ def scrape_category_heuristic(page, cursor, conn, category_name, slug) -> int:
         seen_urls.add(product_url)
 
         name = _strip_tags(raw_name)
-        # < 2: празно/боклук; > 200: уловен е цял HTML блок, не име
         if not name or len(name) < 2 or len(name) > 200:
             continue
 
@@ -559,17 +455,9 @@ def scrape_category_heuristic(page, cursor, conn, category_name, slug) -> int:
     return success
 
 
-# Оркестрация: опитва Ниво 1 (DOM) -> Ниво 2 (Heuristic)
+# опитва Ниво 1 (DOM) после Ниво 2 (Heuristic)
 
 def scrape_category(context, cursor, conn, category_name, slug):
-    """
-    Скрейпва една категория чрез двустепенна стратегия:
-      Ниво 1: CSS селектори върху DOM (основен подход)
-      Ниво 2: Regex heuristic върху суров HTML (последна мрежа)
-
-    Heuristic нивото се активира само ако DOM селекторите не намерят
-    нито един продукт - например при значителна промяна в HTML структурата.
-    """
     log.info("Scraping: %s", category_name)
 
     page = context.new_page()
@@ -582,13 +470,13 @@ def scrape_category(context, cursor, conn, category_name, slug):
         accept_cookies(page)
         page.wait_for_timeout(2000)
 
-        # Ниво 1: DOM селектори
+        # Ниво 1
         result = scrape_category_dom(page, cursor, conn, category_name, slug)
         if result is not None:
             log.info("  [DOM] Total for '%s': %d products", category_name, result)
             return
 
-        # Ниво 2: Heuristic
+        # Ниво 2
         result = scrape_category_heuristic(page, cursor, conn, category_name, slug)
         log.info("  [Heuristic] Total for '%s': %d products", category_name, result)
     finally:
@@ -609,7 +497,6 @@ def scrape_tmarket():
                 args=["--disable-blink-features=AutomationControlled"],
             )
             context = browser.new_context(
-                # Реален user-agent на Chrome 131 на Windows 11
                 user_agent=(
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                     "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -625,7 +512,7 @@ def scrape_tmarket():
                     "sec-ch-ua-platform": '"Windows"',
                 },
             )
-            # Скрива webdriver флага - основният начин по който сайтовете засичат ботове
+            # Скрива webdriver флага
             context.add_init_script(
                 "Object.defineProperty(navigator, 'webdriver', { get: () => undefined });"
             )

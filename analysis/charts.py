@@ -1,7 +1,6 @@
 """
 charts.py
-Графичен слой на аналитичната част: единен стил и фигури за
-дипломната работа.
+Графичен слой на аналитичната част: единен стил и фигури
 
 Архитектурен контекст:
     products.db → data_access → transform → charts → фигури (PNG)
@@ -18,42 +17,20 @@ charts.py
   1. Печатен размер. Всяка фигура се създава с ширина 16 cm, колкото
      е ширината на текста на страница A4 с полета от 2,5 cm. При
      вмъкване в документа изображението не се смалява и шрифтът
-     запазва реалния си размер между 7 и 10,5 пункта. Предишният
-     вариант беше с ширина до 24 cm и с легенда, изнесена вдясно от
-     чертожното поле, поради което след вмъкване текстът се свиваше
-     до около 6 пункта, а легендата заемаше една трета от ширината.
+     запазва реалния си размер между 7 и 10,5 пункта.
   2. Единна композиция. Всяка фигура съдържа заглавие, което казва
      какво е изобразено, подзаглавие с едно кратко изречение с
      основния извод и числото, на което той стъпва, легенда над
      чертожното поле и бележка под него. Бележката съдържа източника,
      обяснява как е построена фигурата и върху колко наблюдения
-     стъпва. Така фигурата се разбира и извън текста, например в
-     презентацията за защитата. Константата SHOW_TITLES изключва
+     стъпва. Така фигурата се разбира и извън текста. Константата SHOW_TITLES изключва
      заглавието и подзаглавието, когато документът ги задава в
      надписа под фигурата.
-  3. Български числов запис. Десетичната запетая, интервалът като
-     разделител на хилядите и знакът минус (−) следват правописа на
-     текста на дипломната работа, например 100,26 и 8 510.
-  4. Шрифт. Серифен, съответстващ на документа (Times New Roman), с
-     метрично съвместими резервни шрифтове (Liberation Serif, TeX
-     Gyre Termes). Затова фигурите изглеждат еднакво независимо дали
-     са създадени под Windows, или в средата за проверки под Linux.
-  5. Цветът носи значение. Поскъпването е червено, поевтиняването
+  3. Шрифт. Съответстващ на документа (Times New Roman), резервни шрифтове.
+  4. Цветът. Поскъпването е червено, поевтиняването
      синьо, неизменността сива, промоцията оранжева, а основният ред
-     тъмносин. Двуполюсната двойка червено и синьо е проверена за
-     различимост при протанопия и деутеранопия и остава различима при
-     черно-бял печат, тъй като посоката се предава и от положението
-     спрямо нулевата линия.
-  6. Числови надписи. Стойностите са изписани директно върху
-     стълбиците и точките, защото печатната фигура няма подсказки при
-     посочване с мишката, а движенията на редовните цени са в рамките
-     на десети от процента и не се разчитат точно по скалата. Всеки
-     надпис има тънък бял ореол, за да остава четим, когато минава
-     над линия, мрежа или доверителна ивица.
-  7. Легендата стои над чертожното поле, а не вдясно от него, така
-     че цялата ширина остава за данните. Фигура с един ред данни също
-     има легенда, защото тя обяснява и помощните елементи, като
-     доверителната ивица или средната стойност.
+     тъмносин.
+  5. Легенда.
 """
 
 import logging
@@ -83,14 +60,6 @@ DPI = 300
 FIG_WIDTH = 6.3          # инча = 16 cm, ширината на текста на страницата
 SHOW_TITLES = True       # False: без заглавие и подзаглавие в изображението
 
-# ---------------------------------------------------------------------------
-# Цветове и размери
-# ---------------------------------------------------------------------------
-# Текстът използва само неутрални тонове, а цветът е запазен за
-# данните. Цветна е единствено маркировката (линия, стълбица, точка),
-# докато числата и надписите остават в тъмно сиво, за да са четими и
-# при светлите тонове на палитрата.
-
 INK = "#1a1a1a"          # основен текст и числови надписи
 INK_2 = "#4d4c48"        # подзаглавие, надписи на осите
 MUTED = "#77766f"        # бележки, второстепенни надписи
@@ -109,14 +78,9 @@ BAND = "#2a78d6"         # доверителна ивица (с прозрач�
 UP_FADED = "#ebb1b1"     # поскъпване, ненадеждно отличимо от нулата
 DOWN_FADED = "#aac9ef"   # поевтиняване, ненадеждно отличимо от нулата
 
-# Категорийна палитра в постоянен ред (проверена за различимост на
-# съседните двойки). Цвят се присвоява по поредност на реда и никога
-# не се генерира нов.
 PALETTE = [MAIN, PROMO, "#1baf7a", "#6250d6", "#e87ba4", "#eda100",
            "#008300", UP]
 
-# Подредени скали за разпределението на размера на промените, от
-# светло към тъмно, тоест от малки към големи промени.
 DOWN_RAMP = ["#86b6ef", "#5598e7", "#2a78d6", "#1c5cab", "#0d366b"]
 UP_RAMP = ["#f0948a", "#e4655c", "#cc3b3b", "#a52a2a", "#6e1818"]
 
@@ -139,17 +103,8 @@ _MONTHS = ["януари", "февруари", "март", "април", "май
 
 
 def apply_thesis_style() -> None:
-    """
-    Прилага единния стил на фигурите за целия процес.
-
-    Извиква се преди всяко изчертаване (всяка функция по-долу го прави
-    сама, повторното прилагане е безвредно). Централизираният стил
-    гарантира, че всички фигури в документа изглеждат еднакво, а
-    промяна на оформлението става от едно място.
-    """
+    """Прилага единния стил на фигурите за целия процес."""
     plt.rcParams.update({
-        # Шрифт: серифен, съответстващ на документа, с метрично
-        # съвместими резервни шрифтове за среди без Times New Roman
         "font.family": "serif",
         "font.serif": ["Times New Roman", "Liberation Serif",
                        "TeX Gyre Termes", "Nimbus Roman", "DejaVu Serif"],
@@ -206,26 +161,8 @@ def _save(fig, filename: str, output_dir: Path | None = None) -> Path:
     log.info("Записана фигура: %s", path)
     return path
 
-
-# ---------------------------------------------------------------------------
-# Числов и календарен запис
-# ---------------------------------------------------------------------------
-
 def fmt_number(value, decimals: int = 0, sign: bool = False,
                percent: bool = False) -> str:
-    """
-    Записва число по българския правопис: десетична запетая, интервал
-    между хилядите и истински знак минус.
-
-    Параметри:
-      decimals  брой знаци след десетичната запетая
-      sign      при True положителните стойности получават знак +,
-                което е нужно при изменения
-      percent   при True към числото се добавя знакът %
-
-    Стойност, която след закръгляване е нула, се записва без знак,
-    така че не се появява „−0,00“.
-    """
     if value is None or (isinstance(value, float) and math.isnan(value)):
         return ""
     rounded = round(float(value), decimals)
@@ -238,39 +175,24 @@ def fmt_number(value, decimals: int = 0, sign: bool = False,
 
 
 def fmt_date(day: date, with_year: bool = True) -> str:
-    """Дата с наименование на месеца, например „5 октомври 2026 г.“."""
+    """Дата с наименование на месеца, например „5 октомври 2026 -.“."""
     text = f"{day.day} {_MONTHS[day.month - 1]}"
     return f"{text} {day.year} г." if with_year else text
 
 
 def fmt_period(first: date, last: date) -> str:
-    """Период „от … до …“ с година само в края, ако тя е обща."""
+    """Период "от … до …" с година само в края, ако тя е обща."""
     if first.year == last.year:
         return f"от {fmt_date(first, with_year=False)} до {fmt_date(last)}"
     return f"от {fmt_date(first)} до {fmt_date(last)}"
 
 
 def _locator(nbins: int = 5, integer: bool = False) -> MaxNLocator:
-    """
-    Деления на кръгли стойности: 1, 2 или 5, умножени по степен на 10.
-    Така надписът на всяко деление е точен при най-малкия нужен брой
-    знаци след запетаята и не се получава закръгляне като 0,725 → 0,73.
-    """
     return MaxNLocator(nbins=nbins, steps=[1, 2, 5, 10], integer=integer)
 
 
 def _auto_formatter(axis, percent: bool = False, absolute: bool = False,
                     min_decimals: int = 0) -> FuncFormatter:
-    """
-    Форматиращ обект, който избира броя знаци след запетаята според
-    стъпката между деленията на оста, а не предварително.
-
-    Предишният вариант задаваше броя знаци твърдо и при деления през
-    0,025 или 1,2 надписите се закръгляха до стойности, различни от
-    действителните, например делението 4,8% беше надписано 5%.
-    Стъпката се взема от действително поставените деления в момента на
-    изчертаване, поради което резултатът е верен при всякакъв мащаб.
-    """
     def formatter(value, _position):
         locations = np.sort(np.asarray(axis.get_majorticklocs(), dtype=float))
         steps = np.diff(locations)
@@ -283,28 +205,13 @@ def _auto_formatter(axis, percent: bool = False, absolute: bool = False,
     return FuncFormatter(formatter)
 
 
-# ---------------------------------------------------------------------------
-# Композиция: заглавие, подзаглавие, легенда, чертожно поле, бележка
-# ---------------------------------------------------------------------------
-# Разположението се изчислява в инчове, а не с автоматичното подреждане
-# на matplotlib. Причината е, че заглавието, подзаглавието и бележката
-# имат различна дължина при различните фигури и се пренасят на нови
-# редове. Затова височината им се измерва след изписването и
-# чертожното поле заема точно оставащото място, без застъпване и без
-# празни ивици.
-
-
 def _height(artist, renderer, fig) -> float:
     """Височина на изписан текст в инчове."""
     return artist.get_window_extent(renderer).height / fig.dpi
 
 
 def _wrap(fig, renderer, text: str, width: float, **kwargs) -> str:
-    """
-    Пренася текста на редове, така че всеки ред да е по-тесен от width
-    инча. Ширината се измерва с действителния шрифт, а не по брой
-    знаци, тъй като българските думи са с различна дължина.
-    """
+    """Пренася текста на редове, така че всеки ред да е по-тесен от width инча."""
     probe = fig.text(0, 0, "", **kwargs)
     lines: list[str] = []
     for paragraph in text.split("\n"):
@@ -426,17 +333,13 @@ def _legend_above(fig, ax, handles=None, labels=None, ncol: int | None = None,
         **kwargs,
     )
 
-
-# ---------------------------------------------------------------------------
 # Седмична времева ос
-# ---------------------------------------------------------------------------
 
 def _all_weeks(weeks) -> list[date]:
     """
     Пълната седмична решетка от първата до последната седмица, без
     пропуски. Липсващите в данните седмици остават на мястото си по
-    оста и се виждат като празнина, вместо съседните седмици да се
-    слепят.
+    оста като остават празни
     """
     present = sorted({pd.Timestamp(w).date() for w in weeks})
     if not present:
@@ -449,7 +352,7 @@ def _all_weeks(weeks) -> list[date]:
 
 
 def _x(weeks) -> np.ndarray:
-    """Седмиците като числа по оста на датите (за стълбици с ширина в дни)."""
+    """Седмиците като числа по оста на датите."""
     return mdates.date2num(pd.to_datetime(list(weeks)))
 
 
@@ -494,16 +397,13 @@ def _mark_missing(ax, weeks_full, weeks_present, text: bool = True) -> list[date
     return missing
 
 
-# ---------------------------------------------------------------------------
 # Числови надписи
-# ---------------------------------------------------------------------------
 
 _HALO = [path_effects.withStroke(linewidth=2.2, foreground="white")]
 
 
 def _annotate(ax, text: str, xy, offset=(0, 4), ha="center", va="bottom",
               color=LABEL_COLOR, size=LABEL_SIZE, halo=True, **kwargs):
-    """Единственото място, където се определя видът на числовия надпис."""
     kwargs.setdefault("zorder", 6)
     artist = ax.annotate(text, xy=xy, xytext=offset, textcoords="offset points",
                          ha=ha, va=va, fontsize=size, color=color, **kwargs)
@@ -554,10 +454,7 @@ def _percent_decimals(values) -> int:
         return 1
     return 0
 
-
-# ---------------------------------------------------------------------------
 # Хронологични фигури
-# ---------------------------------------------------------------------------
 
 def plot_basket_index(
     indices: dict[str, pd.DataFrame],
@@ -605,7 +502,7 @@ def plot_basket_index(
 
     for i, (label, idx) in enumerate(indices.items()):
         if idx.empty:
-            log.warning("Индексът за %s е празен — пропуснат.", label)
+            log.warning("Индексът за %s е празен - пропуснат.", label)
             continue
         color = PALETTE[i % len(PALETTE)]
         x = _x(idx.index)
@@ -708,7 +605,7 @@ def plot_chained_basket_index(
 
     line_handle = None
     if chained.empty:
-        log.warning("Верижният индекс е празен — фигурата ще е без данни.")
+        log.warning("Верижният индекс е празен - фигурата ще е без данни.")
     else:
         for _, part in chained.groupby("segment", sort=True):
             line, = ax_top.plot(_x(part.index),
@@ -721,8 +618,7 @@ def plot_chained_basket_index(
         half = max(deviation * 1.8, 0.25)
         ax_top.set_ylim(100 - half, 100 + half)
         # Надпис само там, където индексът се отклонява от базата,
-        # тъй като повторението на 100,00 във всяка точка не носи
-        # информация.
+        # тъй като повторението на 100,00 във всяка точка не носи информация.
         for x, value in zip(_x(chained.index), chained["index_value"]):
             if abs(value - 100) >= 0.005:
                 _annotate(ax_top, fmt_number(value, 2), (x, value), (0, -6),
@@ -823,7 +719,7 @@ def plot_price_trajectories(
         if (weekly["product_id"] == pid).any():
             present.append(pid)
         else:
-            log.warning("Продукт %s няма седмични стойности — пропуснат.", pid)
+            log.warning("Продукт %s няма седмични стойности - пропуснат.", pid)
     n = max(len(present), 1)
     ncols = max(1, min(ncols, n))
     nrows = math.ceil(n / ncols)
@@ -945,10 +841,7 @@ def plot_price_trajectories(
     _legend_above(fig, axes[0], handles, [h.get_label() for h in handles])
     return _save(fig, filename, output_dir)
 
-
-# ---------------------------------------------------------------------------
 # Стълбовидни фигури върху седмичната ос
-# ---------------------------------------------------------------------------
 
 def _diverging_weeks(ax, weeks, up, down, decimals: int, percent: bool) -> None:
     """
@@ -1010,7 +903,7 @@ def plot_change_direction(
     apply_thesis_style()
     fig, (ax,) = _figure(3.45, title, subtitle or label_platform or None, note)
     if diffusion.empty:
-        log.warning("Дифузията е празна — фигурата ще е без данни.")
+        log.warning("Дифузията е празна - фигурата ще е без данни.")
         return _save(fig, filename, output_dir)
 
     _diverging_weeks(ax, diffusion.index, diffusion["n_up"].to_numpy(dtype=float),
@@ -1030,7 +923,7 @@ def plot_diffusion(
     note: str | None = None,
 ) -> Path:
     """
-    Дифузия на промените за ЕДНА платформа: делът на поскъпналите
+    Дифузия на промените за една платформа: делът на поскъпналите
     продукти е над нулевата линия, делът на поевтинелите под нея.
 
     Параметри:
@@ -1044,7 +937,7 @@ def plot_diffusion(
     apply_thesis_style()
     fig, (ax,) = _figure(3.45, title, subtitle, note)
     if diffusion.empty:
-        log.warning("Дифузията е празна — фигурата ще е без данни.")
+        log.warning("Дифузията е празна - фигурата ще е без данни.")
         return _save(fig, filename, output_dir)
 
     up = diffusion["share_up"].to_numpy(dtype=float) * 100
@@ -1066,7 +959,7 @@ def plot_promo_intensity(
     subtitle: str | None = None,
     note: str | None = None,
     flagged_weeks=None,
-    flagged_label: str = "Седмица със специфично извличане (вж. бележката)",
+    flagged_label: str = "Седмица със специфично извличане",
 ) -> Path:
     """
     Стълбовидна диаграма на промоционалната интензивност за ЕДНА
@@ -1090,7 +983,7 @@ def plot_promo_intensity(
     apply_thesis_style()
     fig, (ax,) = _figure(3.4, title, subtitle, note)
     if intensity.empty:
-        log.warning("Интензивността е празна — фигурата ще е без данни.")
+        log.warning("Интензивността е празна - фигурата ще е без данни.")
         return _save(fig, filename, output_dir)
 
     weeks_full = _all_weeks(intensity.index)
@@ -1165,7 +1058,7 @@ def plot_weekly_assortment(
     apply_thesis_style()
     fig, (ax,) = _figure(3.5, title, subtitle, note)
     if assortment.empty:
-        log.warning("Асортиментът е празен — фигурата ще е без данни.")
+        log.warning("Асортиментът е празен - фигурата ще е без данни.")
         return _save(fig, filename, output_dir)
 
     weeks_full = _all_weeks(assortment.index)
@@ -1209,11 +1102,7 @@ def plot_weekly_assortment(
     _legend_above(fig, ax)
     return _save(fig, filename, output_dir)
 
-
-# ---------------------------------------------------------------------------
 # Фигури без времева ос
-# ---------------------------------------------------------------------------
-
 def plot_category_change(
     changes: pd.DataFrame,
     title: str = "Изменение на ценовия индекс по категории",
@@ -1251,7 +1140,7 @@ def plot_category_change(
     fig, (ax,) = _figure(height, title, subtitle, note, left=1.85, right=0.2,
                          bottom=0.36)
     if changes.empty:
-        log.warning("Категорийната разбивка е празна — фигурата ще е без данни.")
+        log.warning("Категорийната разбивка е празна - фигурата ще е без данни.")
         return _save(fig, filename, output_dir)
 
     ordered = changes.sort_values("change_pct")
@@ -1363,7 +1252,7 @@ def plot_change_distribution(
     apply_thesis_style()
     fig, (ax,) = _figure(3.45, title, subtitle, note, bottom=0.46)
     if distribution.empty:
-        log.warning("Разпределението е празно — фигурата ще е без данни.")
+        log.warning("Разпределението е празно - фигурата ще е без данни.")
         return _save(fig, filename, output_dir)
 
     positions = np.arange(len(distribution))
@@ -1410,10 +1299,7 @@ def plot_change_distribution(
     _legend_above(fig, ax, handles, [h.get_label() for h in handles])
     return _save(fig, filename, output_dir)
 
-
-# ---------------------------------------------------------------------------
 # Описателна статистика
-# ---------------------------------------------------------------------------
 
 def _price_tick(value, _position=None) -> str:
     """Надпис на логаритмичната ценова ос: 0,1; 0,5; 1; 2; 50."""
@@ -1461,7 +1347,7 @@ def plot_price_distribution(
     fig, (ax,) = _figure(height, title, subtitle, note, left=2.05, right=0.25,
                          bottom=0.40)
     if stats.empty:
-        log.warning("Статистиката е празна — фигурата ще е без данни.")
+        log.warning("Статистиката е празна - фигурата ще е без данни.")
         return _save(fig, filename, output_dir)
 
     box_height = 0.56
@@ -1521,9 +1407,7 @@ def plot_price_distribution(
     return _save(fig, filename, output_dir)
 
 
-# ---------------------------------------------------------------------------
 # Категориите във времето
-# ---------------------------------------------------------------------------
 
 def plot_category_trends(
     trends: pd.DataFrame,
@@ -1650,10 +1534,7 @@ def plot_category_trends(
     _legend_above(fig, axes[0], [h for h, _ in pairs], [label for _, label in pairs])
     return _save(fig, filename, output_dir)
 
-
-# ---------------------------------------------------------------------------
 # Модел ARIMA
-# ---------------------------------------------------------------------------
 
 def plot_arima_forecast(
     history: pd.DataFrame,
@@ -1810,10 +1691,7 @@ def _spread_end_labels(ax, x, items, min_gap: float = 9.0) -> None:
                       (4, bottom + k * min_gap - ys[i]),
                       ha="left", va="center", color=color, size=size)
 
-
-# ---------------------------------------------------------------------------
 # Сравнение с официалната статистика
-# ---------------------------------------------------------------------------
 
 def plot_monthly_comparison(
     table: pd.DataFrame,
@@ -1844,7 +1722,7 @@ def plot_monthly_comparison(
     apply_thesis_style()
     fig, (ax,) = _figure(3.3, title, subtitle, note, bottom=0.36)
     if table.empty:
-        log.warning("Таблицата за сравнение е празна — фигурата ще е без данни.")
+        log.warning("Таблицата за сравнение е празна - фигурата ще е без данни.")
         return _save(fig, filename, output_dir)
 
     months = list(table.index)
