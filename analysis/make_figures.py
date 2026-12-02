@@ -344,9 +344,9 @@ def _excluded_note(data: PlatformData) -> str:
     if not n:
         return ""
     noun = "продукт" if n == 1 else "продукта"
-    return (f"От панела са изключени {n} {noun} с повече от двукратна промяна "
-            "на редовната цена между две наблюдения, която отразява смяна на "
-            "търговската единица, а не ценово движение.")
+    return (f"От панела са изключени {n} {noun} с неправдоподобен скок на "
+            "редовната цена, при който тя се променя повече от два пъти "
+            "между две наблюдения.")
 
 
 # ---------------------------------------------------------------------------
@@ -548,8 +548,8 @@ def fig_basket_index(data: PlatformData, output_dir: Path) -> Path:
     n_excluded = int(data.excluded["product_id"].nunique())
     if n_excluded and not np.allclose(raw["index_value"], idx["index_value"]):
         noun = "продукт" if n_excluded == 1 else "продукта"
-        reference = (f"Без изключването на {n_excluded} {noun} със сменена "
-                     "търговска единица", raw)
+        reference = (f"Без изключването на {n_excluded} {noun} с неправдоподобен "
+                     "скок на цената", raw)
 
     subtitle = (f"В последната седмица стойността е {fmt_number(end, 2)} при 95% "
                 f"доверителен интервал от {fmt_number(low, 2)} до {fmt_number(high, 2)}.")
