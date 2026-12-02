@@ -75,3 +75,6 @@ jobs:
 
       - name: Run check_forecast_check
         run: python analysis/check_forecast_check.py
+
+      - name: Run check_rolling_forecast
+        run: python analysis/check_rolling_forecast.py

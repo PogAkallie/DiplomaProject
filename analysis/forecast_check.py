@@ -1,17 +1,28 @@
 """
-forecast_check.py
 Проверка на прогнозата на кошничния индекс спрямо действителните стойности.
 
-Архитектурен контекст:
-    products.db → data_access → transform → model → forecast_check → таблици
+products.db -> data_access -> transform -> model -> forecast_check -> таблици
 
-Модулът отговаря на въпроса колко точна е била прогнозата, направена към
-определена дата, наричана по-долу начало на прогнозата. Той не променя
-transform.py и model.py, а използва функциите им. Отделен е, защото
+отговаряме на въпроса колко точна е била прогнозата, направена към
+определена дата, наричана по-долу начало на прогнозата. 
+използва функциите на transform.py и model.py.
 проверката е самостоятелна задача, която се изпълнява спрямо фиксирана
-дата, а не е част от седмичното обновяване на фигурите в make_figures.py.
+дата, не е част от седмичното обновяване на фигурите в make_figures.py.
 
-Методологични правила:
+Модулът съдържа две проверки.
+  - Проверка от едно начало (run). Прогнозите за няколко седмици напред,
+    направени към една дата, се сравняват с действителните стойности
+    след нея.
+  - Последователна проверка (run_rolling). Тя възстановява какво би
+    могло да се предвиди в края на всяка седмица, ако е известно само
+    миналото. Кошницата се определя по първите седмици от периода,
+    моделите се оценяват върху тях и прогнозират следващата седмица.
+    След това седмицата се добавя към обучаващите данни, моделите се
+    оценяват наново и прогнозират по-следващата, докато се стигне до
+    края на периода. Всяка прогноза е направена само с данните, налични
+    към своята дата.
+
+правила:
   1. Кошницата се определя само по данните до началото на прогнозата.
      Панелът се строи по същото правило като във фигурите (присъствие в
      поне 80% от седмиците), от него се изключват продуктите с
@@ -30,12 +41,22 @@ transform.py и model.py, а използва функциите им. Отде�
      model.fit_index_model върху индекса до началото, за всеки от трите
      модела с най-нисък AICc. Грешката е прогнозата минус действителната
      стойност, в пунктове на индекса. Моделът ARIMA(0,1,0) без дрейф
-     прогнозира последната наблюдавана стойност, тоест съвпада с
-     наивната прогноза „колкото тази седмица, толкова и следващата“.
+     прогнозира последната наблюдавана стойност, тоест съвпада с прогноза от типа "колкото тази седмица, толкова и следващата".
+  5. При последователната проверка правилата от 1 до 3 се прилагат
+     към първото начало. Кошницата се строи само по първите
+     train_weeks седмици, за да не се знае предварително кои продукти
+     ще останат в каталога до края, и след това не се променя. Броят
+     обучаващи седмици по подразбиране е model.MIN_OBSERVATIONS, тоест
+     най-малкият брой седмици, при който се оценява модел. Седмиците
+     след края на периода не се използват. Трите модела запазват реда
+     си през цялата проверка, а коефициентите им се оценяват наново
+     при всяко начало. Средната абсолютна грешка на всеки модел се
+     сравнява с тази на наивната прогноза.
 
-Стартиране от корена на проекта:
     python analysis/forecast_check.py
     python analysis/forecast_check.py --source ebag --origin 2026-10-12 --horizon 4
+    python analysis/forecast_check.py --rolling
+    python analysis/forecast_check.py --rolling --end 2026-10-12 --train-weeks 12
 """
 
 import argparse
@@ -60,6 +81,9 @@ DEFAULT_SOURCE = "ebag"
 DEFAULT_ORIGIN = date(2026, 10, 12)
 DEFAULT_HORIZON = model.FORECAST_HORIZON
 
+DEFAULT_END = date(2026, 10, 12)
+DEFAULT_TRAIN_WEEKS = model.MIN_OBSERVATIONS
+
 # Трите модела с най-нисък AICc в табл. 6.5. И трите са с d = 1, затова
 # могат да се сравняват помежду си по AICc, а тук и по грешката на
 # прогнозата за едни и същи седмици.
@@ -69,10 +93,11 @@ COMPARED_MODELS = (
     ((0, 1, 0), "t"),   # последната стойност плюс среден седмичен дрейф
 )
 
+# Наивната прогноза, с която се сравняват останалите модели.
+NAIVE_MODEL = ((0, 1, 0), "n")
 
-# ---------------------------------------------------------------------------
+
 # Кошница към началото на прогнозата
-# ---------------------------------------------------------------------------
 
 def origin_basket(matrix: pd.DataFrame, origin: date,
                   threshold: float = PANEL_THRESHOLD
@@ -81,9 +106,9 @@ def origin_basket(matrix: pd.DataFrame, origin: date,
     Строи кошницата само по седмиците до началото на прогнозата.
 
     Връща (panel, excluded):
-      panel     панелът седмици × продукти до началото включително, без
+      panel - панелът седмици x продукти до началото включително, без
                 продуктите с неправдоподобен скок
-      excluded  отчетът на transform.exclude_unit_changes за изключените
+      excluded - отчетът на transform.exclude_unit_changes за изключените
                 продукти
 
     Явна грешка се предизвиква, ако в матрицата няма наблюдения за
@@ -103,7 +128,7 @@ def origin_basket(matrix: pd.DataFrame, origin: date,
 
 def _prices_with_later_weeks(panel: pd.DataFrame, matrix: pd.DataFrame,
                              weeks_after: int | None) -> pd.DataFrame:
-    """Цените на продуктите от кошницата до и след началото."""
+    #Цените на продуктите от кошницата до и след началото
     origin = panel.index[-1]
     after = matrix.loc[[week for week in matrix.index if week > origin]]
     after = after.reindex(columns=panel.columns)
@@ -160,7 +185,7 @@ def jumps_after_origin(panel: pd.DataFrame, matrix: pd.DataFrame,
     Използва се същото правило като transform.exclude_unit_changes
     (изменение над max_ratio пъти спрямо последната наблюдавана цена).
     Кошницата вече е изчистена до началото, затова всички открити
-    скокове са в новите седмици. Продуктите не се изключват, а само се
+    скокове са в новите седмици. Продуктите не се изключват, само се
     отчитат.
     """
     prices = _prices_with_later_weeks(panel, matrix, weeks_after)
@@ -169,9 +194,7 @@ def jumps_after_origin(panel: pd.DataFrame, matrix: pd.DataFrame,
     return report[report["week"] > origin].reset_index(drop=True)
 
 
-# ---------------------------------------------------------------------------
 # Сравнение на прогнозите с действителните стойности
-# ---------------------------------------------------------------------------
 
 def forecast_evaluation(index: pd.DataFrame, actual: pd.DataFrame,
                         specs=COMPARED_MODELS,
@@ -246,12 +269,144 @@ def evaluation_summary(table: pd.DataFrame) -> pd.DataFrame:
     })
 
 
-# ---------------------------------------------------------------------------
+# Последователна проверка седмица по седмица
+
+def rolling_basket(matrix: pd.DataFrame, end: date,
+                   train_weeks: int = DEFAULT_TRAIN_WEEKS,
+                   threshold: float = PANEL_THRESHOLD
+                   ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """
+    Кошницата за последователната проверка.
+
+    Параметри:
+      matrix       седмичната матрица на една платформа
+      end          последната седмица от периода; по-късните седмици не
+                   се използват
+      train_weeks  броят първи седмици, по които се строи кошницата
+
+    Връща (panel, excluded, period):
+      panel     кошницата върху първите train_weeks седмици, построена
+                от origin_basket
+      excluded  отчетът за продуктите, изключени до първото начало
+      period    матрицата от първата седмица до end включително
+
+    Явна грешка се предизвиква, ако за end няма наблюдения или ако
+    периодът няма нито една седмица след първите train_weeks, защото
+    тогава няма какво да се прогнозира.
+    """
+    period = matrix.loc[[week for week in matrix.index if week <= end]]
+    if period.empty or period.index[-1] != end:
+        raise ValueError(
+            f"Няма наблюдения за седмицата от {end}, затова краят на "
+            "периода не може да бъде определен."
+        )
+    if train_weeks < 1 or len(period) <= train_weeks:
+        raise ValueError(
+            f"Периодът има {len(period)} седмици, а за проверката са нужни "
+            f"повече от {train_weeks}."
+        )
+    origin = period.index[train_weeks - 1]
+    panel, excluded = origin_basket(period, origin, threshold)
+    return panel, excluded, period
+
+
+def rolling_evaluation(index: pd.DataFrame,
+                       train_weeks: int = DEFAULT_TRAIN_WEEKS,
+                       specs=COMPARED_MODELS) -> pd.DataFrame:
+    """
+    Прогнози за една седмица напред от всяко последователно начало.
+
+    Параметри:
+      index        индексът на фиксираната кошница за целия период
+                   (седмица → index_value)
+      train_weeks  броят седмици, върху които се оценява първата
+                   прогноза; не може да е по-малък от
+                   model.MIN_OBSERVATIONS
+      specs        моделите като двойки (order, trend)
+
+    При начало k (k = train_weeks, ..., len(index) - 1) всеки модел се
+    оценява върху първите k седмици и прогнозира седмица k + 1. Следващите
+    седмици не участват нито в оценката, нито в прогнозата.
+
+    Връща по един ред за всяко начало и всеки модел с колони origin,
+    n_obs, model, order, trend, h, week, forecast, lo95, hi95, actual,
+    error, abs_error, inside_95, drift и ma_theta. Колоната h винаги е 1,
+    за да може таблицата да се обобщи с evaluation_summary. Колоната drift
+    съдържа оценения седмичен дрейф в логаритмични пунктове (само за
+    модела с дрейф), а ma_theta коефициента на плъзгащата се средна (само
+    за ARIMA(0,1,1)). Така се вижда как се променят коефициентите с
+    натрупването на данни.
+    """
+    if train_weeks < model.MIN_OBSERVATIONS:
+        raise ValueError(
+            f"Моделът се оценява върху поне {model.MIN_OBSERVATIONS} седмици, "
+            f"а са зададени {train_weeks}."
+        )
+    if len(index) <= train_weeks:
+        raise ValueError(
+            f"Индексът има {len(index)} седмици и след първите {train_weeks} "
+            "няма седмица за прогнозиране."
+        )
+    rows = []
+    for k in range(train_weeks, len(index)):
+        history = index.iloc[:k]
+        week = index.index[k]
+        value = float(index["index_value"].iloc[k])
+        for order, trend in specs:
+            fitted = model.fit_index_model(history, horizon=1,
+                                           order=order, trend=trend)
+            row = fitted.forecast.iloc[0]
+            if fitted.forecast.index[0] != week:
+                raise ValueError(
+                    "Седмицата на прогнозата не съвпада с действителната. "
+                    "Вероятно в индекса има пропусната седмица."
+                )
+            error = float(row["mean"]) - value
+            rows.append({
+                "origin": history.index[-1],
+                "n_obs": k,
+                "model": fitted.name,
+                "order": "({},{},{})".format(*order),
+                "trend": trend,
+                "h": 1,
+                "week": week,
+                "forecast": float(row["mean"]),
+                "lo95": float(row["lo95"]),
+                "hi95": float(row["hi95"]),
+                "actual": value,
+                "error": error,
+                "abs_error": abs(error),
+                "inside_95": bool(row["lo95"] <= value <= row["hi95"]),
+                "drift": fitted.drift,
+                "ma_theta": (float(fitted.params.loc["ma.L1", "coef"])
+                             if "ma.L1" in fitted.params.index else np.nan),
+            })
+    return pd.DataFrame(rows)
+
+
+def rolling_summary(table: pd.DataFrame,
+                    naive=NAIVE_MODEL) -> pd.DataFrame:
+    """
+    Обобщението от evaluation_summary с още една колона, mae_vs_naive.
+
+    Тя е отношението на средната абсолютна грешка на модела към тази на
+    наивната прогноза. Стойност под 1 означава, че моделът е грешил
+    по-малко от прогнозата „колкото тази седмица, толкова и следващата“,
+    а стойност над 1, че е грешил повече. Явна грешка се предизвиква, ако
+    наивната прогноза липсва в таблицата.
+    """
+    summary = evaluation_summary(table)
+    naive_name = model.describe_model(*naive)
+    if naive_name not in summary.index:
+        raise ValueError(f"В таблицата няма редове за {naive_name}.")
+    summary["mae_vs_naive"] = summary["mae"] / summary.loc[naive_name, "mae"]
+    return summary
+
+
 # Стартиране
-# ---------------------------------------------------------------------------
 
 def _save(table: pd.DataFrame, path: Path, keep_index: bool = True) -> Path:
-    """Записва таблица във формата на make_figures (точка и запетая, десетична запетая)."""
+    #Записва таблица във формата на make_figures
     table.to_csv(path, sep=";", decimal=",", encoding="utf-8-sig",
                  float_format="%.4f", index=keep_index)
     return path
@@ -307,7 +462,6 @@ def run(source: str = DEFAULT_SOURCE, origin: date = DEFAULT_ORIGIN,
 
 
 def report(result: dict) -> str:
-    """Кратък текстов отчет за конзолата."""
     ext, table, summary = result["extended"], result["table"], result["summary"]
     lines = [
         f"Проверка на прогнозата от {result['origin']:%d.%m.%Y} ({result['source']})",
@@ -345,6 +499,131 @@ def report(result: dict) -> str:
     return "\n".join(lines)
 
 
+def run_rolling(source: str = DEFAULT_SOURCE, end: date = DEFAULT_END,
+                train_weeks: int = DEFAULT_TRAIN_WEEKS,
+                db_path: str | None = None,
+                out_base: Path = RESULTS_DIR) -> dict:
+    """
+    Изпълнява последователната проверка и записва таблиците в
+    analysis_results/rolling_forecast_<край>/. Връща речник с
+    резултатите.
+
+    Ако в кошницата има продукти с неправдоподобен скок след първото
+    начало, проверката се изпълнява повторно и без тях, а резултатът се
+    записва в отделни таблици с наставка _without_new_jumps.
+    """
+    obs = data_access.load_price_observations(db_path=db_path, sources=[source])
+    weekly = transform.weekly_regular_prices(obs)
+    matrix = transform.weekly_price_matrix(weekly)
+
+    panel, excluded, period = rolling_basket(matrix, end, train_weeks)
+    index = fixed_basket_index(panel, period)
+
+    # Самопроверка- до първото начало индексът е basket_index на кошницата
+    before = index.loc[~index["after_origin"], "index_value"]
+    if not np.allclose(before.to_numpy(),
+                       transform.basket_index(panel)["index_value"].to_numpy(),
+                       rtol=0, atol=1e-9):
+        raise RuntimeError("Индексът до първото начало не съвпада с basket_index.")
+
+    table = rolling_evaluation(index[["index_value"]], train_weeks)
+    summary = rolling_summary(table)
+
+    jumps = jumps_after_origin(panel, period)
+    names = transform.product_metadata(obs)["name"]
+    jumps = jumps.assign(name=jumps["product_id"].map(names))
+    table_wo = summary_wo = None
+    if len(jumps):
+        reduced = panel.drop(columns=jumps["product_id"].unique())
+        index_wo = fixed_basket_index(reduced, period)
+        index["index_value_without_new_jumps"] = index_wo["index_value"]
+        table_wo = rolling_evaluation(index_wo[["index_value"]], train_weeks)
+        summary_wo = rolling_summary(table_wo)
+
+    out_dir = out_base / f"rolling_forecast_{end.isoformat()}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    _save(index, out_dir / f"{source}_rolling_index.csv")
+    _save(table, out_dir / f"{source}_rolling_forecast.csv", keep_index=False)
+    _save(summary, out_dir / f"{source}_rolling_summary.csv")
+    _save(jumps, out_dir / f"{source}_rolling_new_jumps.csv", keep_index=False)
+    if table_wo is not None:
+        _save(table_wo, out_dir / f"{source}_rolling_forecast_without_new_jumps.csv",
+              keep_index=False)
+        _save(summary_wo, out_dir / f"{source}_rolling_summary_without_new_jumps.csv")
+
+    return {
+        "source": source, "end": end, "train_weeks": train_weeks,
+        "first_origin": panel.index[-1], "basket": panel.shape[1],
+        "excluded": int(excluded["product_id"].nunique()),
+        "index": index, "table": table, "summary": summary,
+        "table_without_new_jumps": table_wo,
+        "summary_without_new_jumps": summary_wo,
+        "jumps": jumps, "out_dir": out_dir,
+    }
+
+
+def _rolling_lines(table: pd.DataFrame, summary: pd.DataFrame) -> list[str]:
+    #Редовете с прогнозите и обобщението за report_rolling
+    lines = []
+    for _, row in table.iterrows():
+        coef = ""
+        if np.isfinite(row["drift"]):
+            coef = f"  дрейф {fmt_number(row['drift'], 4)}"
+        elif np.isfinite(row["ma_theta"]):
+            coef = f"  θ {fmt_number(row['ma_theta'], 3)}"
+        lines.append(
+            f"  {row['origin']:%d.%m} ({row['n_obs']} седм.) → {row['week']:%d.%m}  "
+            f"{row['model']:<22} прогноза {fmt_number(row['forecast'], 4)}  "
+            f"действителна {fmt_number(row['actual'], 4)}  "
+            f"грешка {fmt_number(row['error'], 4, sign=True)}"
+            f"{'' if row['inside_95'] else '  ИЗВЪН 95%'}{coef}")
+    lines += ["", "  Обобщение по модел:"]
+    for name, row in summary.iterrows():
+        lines.append(
+            f"  {name:<22} MAE {fmt_number(row['mae'], 4)}  "
+            f"спрямо наивната {fmt_number(row['mae_vs_naive'], 2)}  "
+            f"средна грешка {fmt_number(row['mean_error'], 4, sign=True)}  "
+            f"в 95% интервал {int(row['inside_95'])} от {int(row['weeks'])}")
+    return lines
+
+
+def report_rolling(result: dict) -> str:
+    #Кратък текстов отчет за последователната проверка
+    index = result["index"]
+    lines = [
+        f"Последователна проверка на прогнозата до {result['end']:%d.%m.%Y} "
+        f"({result['source']})",
+        f"Кошница по първите {result['train_weeks']} седмици (до "
+        f"{result['first_origin']:%d.%m.%Y}): {fmt_number(result['basket'])} продукта "
+        f"(изключени със скок: {result['excluded']})",
+        "",
+        "Индекс на фиксираната кошница:",
+    ]
+    for week, row in index.iterrows():
+        extra = ""
+        if "index_value_without_new_jumps" in index.columns:
+            extra = (f"  без новите скокове "
+                     f"{fmt_number(row['index_value_without_new_jumps'], 4)}")
+        mark = "  ← прогнозира се" if row["after_origin"] else ""
+        lines.append(f"  {week:%d.%m.%Y}  {fmt_number(row['index_value'], 4)}  "
+                     f"({fmt_number(row['products_used'])} продукта){extra}{mark}")
+    lines += ["", "Прогнози за една седмица напред (прогноза минус действителна стойност):"]
+    lines += _rolling_lines(result["table"], result["summary"])
+    jumps = result["jumps"]
+    lines += ["", f"Неправдоподобни скокове след първото начало: "
+                  f"{jumps['product_id'].nunique()} продукта"]
+    for _, row in jumps.iterrows():
+        lines.append(f"  {row['week']:%d.%m.%Y}  {row['product_id']}  {row['name']}  "
+                     f"{fmt_number(row['price_before'], 2)} → "
+                     f"{fmt_number(row['price_after'], 2)}")
+    if result["table_without_new_jumps"] is not None:
+        lines += ["", "Същата проверка без продуктите с нов скок:"]
+        lines += _rolling_lines(result["table_without_new_jumps"],
+                                result["summary_without_new_jumps"])
+    lines += ["", f"Таблиците са записани в {result['out_dir']}"]
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s [%(levelname)s] %(message)s")
@@ -354,7 +633,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--origin", default=DEFAULT_ORIGIN.isoformat(),
                         help="седмица на началото на прогнозата, ГГГГ-ММ-ДД (понеделник)")
     parser.add_argument("--horizon", type=int, default=DEFAULT_HORIZON)
+    parser.add_argument("--rolling", action="store_true",
+                        help="последователна проверка седмица по седмица")
+    parser.add_argument("--end", default=DEFAULT_END.isoformat(),
+                        help="последна седмица на последователната проверка, ГГГГ-ММ-ДД")
+    parser.add_argument("--train-weeks", type=int, default=DEFAULT_TRAIN_WEEKS,
+                        help="брой седмици за кошницата и първата прогноза")
     args = parser.parse_args(argv)
+
+    if args.rolling:
+        result = run_rolling(source=args.source, end=date.fromisoformat(args.end),
+                             train_weeks=args.train_weeks)
+        print()
+        print(report_rolling(result))
+        return 0
 
     result = run(source=args.source, origin=date.fromisoformat(args.origin),
                  horizon=args.horizon)
