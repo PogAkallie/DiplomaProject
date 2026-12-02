@@ -72,3 +72,6 @@ jobs:
 
       - name: Run check_monthly
         run: python analysis/check_monthly.py
+
+      - name: Run check_forecast_check
+        run: python analysis/check_forecast_check.py
