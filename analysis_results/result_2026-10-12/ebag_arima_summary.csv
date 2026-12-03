@@ -1,3 +1,3 @@
 ﻿role;model;n_obs;candidates;aicc;ljung_box_p;drift_weekly;drift_std_err;drift_p_value;drift_annual_pct;sigma2;backtest_weeks;backtest_mae_model;backtest_mae_naive;seasonal_possible;seasonal_required_obs;forecast_week;forecast_mean;forecast_lo95;forecast_hi95;index_change_pct;index_change_annualized_pct
-избран;ARIMA(0,1,0);15;31;-44,3470;0,0825;;;;;0,0021;4;0,1315;0,1315;False;104;2026-11-09;100,2515;100,0722;100,4312;0,2515;0,9374
+избран;ARIMA(0,1,0);15;30;-44,3470;0,0825;;;;;0,0021;4;0,1315;0,1315;False;104;2026-11-09;100,2515;100,0722;100,4312;0,2515;0,9374
 сравнителен;ARIMA(0,1,0) с дрейф;15;1;-43,9355;0,0825;0,0179;0,0140;0,1996;0,9371;0,0018;4;0,1065;0,1315;False;104;2026-11-09;100,3235;100,1584;100,4888;0,2515;0,9374
