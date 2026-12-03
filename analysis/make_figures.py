@@ -904,8 +904,7 @@ def fig_arima(data: PlatformData, output_dir: Path) -> Path | None:
     p_drift = with_drift.summary()["drift_p_value"]
     drift_sentence = (
         "Моделът с дрейф продължава средния седмичен ръст от "
-        f"{fmt_number(with_drift.drift, 3)} пункта, около "
-        f"{fmt_number(with_drift.drift_annual, 2, percent=True)} годишно, който "
+        f"{fmt_number(with_drift.drift, 3)} пункта, който "
         + ("не е статистически значим" if p_drift > 0.05 else "е статистически значим")
         + f" (p = {fmt_number(p_drift, 2)}).")
     mae_model, mae_naive = chosen.backtest["mae_model"], chosen.backtest["mae_naive"]
@@ -913,12 +912,13 @@ def fig_arima(data: PlatformData, output_dir: Path) -> Path | None:
         backtest_sentence = (
             f"При проверка върху последните {chosen.backtest['holdout']} седмици "
             f"средната абсолютна грешка е {fmt_number(mae_model, 2)} пункта, колкото "
-            "на наивната прогноза, с която избраният модел съвпада.")
+            "на прогнозата без изменение на индекса, с която избраният "
+            "модел съвпада.")
     elif np.isfinite(mae_model):
         backtest_sentence = (
             f"При проверка върху последните {chosen.backtest['holdout']} седмици "
             f"средната абсолютна грешка е {fmt_number(mae_model, 2)} пункта срещу "
-            f"{fmt_number(mae_naive, 2)} за наивната прогноза.")
+            f"{fmt_number(mae_naive, 2)} за прогнозата без изменение на индекса.")
     else:
         backtest_sentence = ""
     note = data.source_note(_join(
