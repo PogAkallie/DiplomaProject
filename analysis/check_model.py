@@ -9,8 +9,8 @@ check_model.py
   - случайно блуждаене с дрейф от 0,5 пункта седмично, за което
     изборът трябва да падне върху интегриран модел с дрейф, а
     оцененият дрейф трябва да е близо до 0,5;
-  - стационарен авторегресионен ред около нулата, за който изборът
-    трябва да падне върху модел без интегриране.
+  - кандидати с различен ред на диференциране, които изборът трябва
+    да откаже, защото техните AICc не са съпоставими.
 За модела ARIMA(0,1,0) с дрейф прогнозата има затворена форма. Средната
 стойност е последното наблюдение плюс h пъти дрейфа, а ширината на
 интервала расте пропорционално на корен квадратен от h. Проверката
@@ -82,11 +82,13 @@ def main() -> int:
     check("при 104 седмици сезонен модел вече е възможен",
           model.seasonal_feasibility(104) == (True, 104))
     specs = model.candidate_specs()
-    check("кандидатите са 36: два реда на интегриране × 9 × 2 тренда",
-          len(specs) == 36 and len(set(specs)) == 36)
+    check("кандидатите са 18 (9 × 2 тренда) и всички са с d = 1",
+          len(specs) == 18 and len(set(specs)) == 18
+          and all(o[1] == 1 for (o, t) in specs))
     check("без интегриране трендът е „n“ или „c“, а с интегриране „n“ или „t“",
-          {t for (o, t) in specs if o[1] == 0} == {"n", "c"}
-          and {t for (o, t) in specs if o[1] == 1} == {"n", "t"})
+          {t for (o, t) in model.candidate_specs(d=0)} == {"n", "c"}
+          and {t for (o, t) in model.candidate_specs(d=1)} == {"n", "t"})
+
     check("наименованията на моделите са разбираеми",
           model.describe_model((0, 1, 0), "t") == "ARIMA(0,1,0) с дрейф"
           and model.describe_model((1, 0, 0), "c") == "ARIMA(1,0,0) с константа"
@@ -114,9 +116,15 @@ def main() -> int:
           chosen is not None and abs(chosen.drift - 0.5) < 0.1)
     check("кандидатите са подредени по AICc",
           chosen is not None and chosen.selection["aicc"].is_monotonic_increasing)
-    stationary = model.fit_index_model(as_index(ar1(60, phi=0.5, sigma=0.3, seed=3)))
-    check("при стационарен ред изборът е модел без интегриране",
-          stationary is not None and stationary.order[1] == 0)
+    mixed_refused = False
+    try:
+        model.select_order(ar1(60, phi=0.5, sigma=0.3, seed=3),
+                           specs=[((1, 0, 0), "c"), ((0, 1, 0), "n")])
+    except ValueError:
+        mixed_refused = True
+    check("модели с различен ред на диференциране не се подреждат заедно по AICc",
+          mixed_refused)
+
 
     print("Проверка 4: прогноза на ARIMA(0,1,0) с дрейф")
     fixed = model.fit_index_model(as_index(walk), order=(0, 1, 0), trend="t")
